@@ -23,6 +23,7 @@ test('only unambiguous valid explicit dates are used without inventing fields',(
   assert.equal(hasTimeRange('`12:00–13:30`'),false)
   assert.equal(hasTimeRange('12:00 to 13:30'),true)
   assert.equal(hasTimeRange('8 марта 2026 года, полдень до 14:00'),true)
+  assert.equal(hasTimeRange('2026-03-08 12:00 до 14'),true)
   assert.equal(hasDurationHint('Встреча на 2 часа'),true)
   assert.equal(hasDurationHint('Встреча длится 2 часа'),true)
   assert.equal(hasDurationHint('Встреча на полчаса'),true)

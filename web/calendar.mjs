@@ -65,7 +65,7 @@ export function timeRangeCount(text){
   const full=/(?<!\d)\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?(?:\s*[–—]\s*|\s+-\s*|\s+(?:до|по|to|until)\s+)\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?/giu
   const fullCount=[...source.matchAll(full)].slice(0,2).length
   source=source.replace(full,' ').replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?[+-]\d{2}:\d{2}/g,' ')
-  return Math.min(2,fullCount+[...source.matchAll(/(?<!\d)(?:\d{1,2}:\d{2}|полдень)\s*(?:[-–—]|до|по|to|until)\s*(?:\d{1,2}:\d{2}|полдень)(?!\d)/giu)].slice(0,2).length)
+  return Math.min(2,fullCount+[...source.matchAll(/(?<!\d)(?:\d{1,2}:\d{2}|полдень)\s*(?:[-–—]|до|по|to|until)\s*(?:\d{1,2}:\d{2}|\d{1,2}(?:\s*час(?:а|ов)?)?|полдень)(?!\d)/giu)].slice(0,2).length)
 }
 export const hasTimeRange=text=>timeRangeCount(text)>0
 export function hasDurationHint(text){
