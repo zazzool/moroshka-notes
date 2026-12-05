@@ -139,6 +139,7 @@ def calendar_and_plans_check(origin, browser):
     mobile = dark.new_page()
     mobile.goto(origin)
     expect(mobile.locator(".brand img")).to_have_attribute("alt", "")
+    expect(mobile.locator(".brand img")).to_be_visible()
     mobile.wait_for_function("document.querySelector('.brand img')?.naturalWidth > 0")
     mobile.get_by_role("button", name="Создать заметку").click()
     mobile.get_by_label("Markdown").fill("# Встреча\n\n2026-03-08 12:00")

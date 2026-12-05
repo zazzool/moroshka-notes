@@ -118,7 +118,7 @@ button{border-radius:10px;transition:none}
 .primary,.primary:hover{background:var(--gradient);box-shadow:none}
 .shell{height:100dvh;min-height:0;overflow:hidden}
 aside{gap:8px;padding:16px;overflow:auto}
-.brand img{display:none}
+.brand img{display:block;width:28px;height:28px}
 .brand{font-size:20px;letter-spacing:0}
 .brand small{display:none}
 main{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:0}
