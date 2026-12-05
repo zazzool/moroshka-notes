@@ -40,8 +40,8 @@ export function explicitTimes(text){
 // A same-day interval is accepted only when both times and the date are explicit.
 export function explicitIntervals(text){
   const source=scan(text).prose.map(({line})=>maskInlineCode(line)).join('\n'), result=[]
-  const numeric=/(?<![0-9])(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})[ T](\d{2}):(\d{2})(?:\s*[–—]\s*|\s+-\s*|\s+до\s+)(\d{2}):(\d{2})(?![0-9:+Zz-])(?!\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\b)/giu
-  const russian=/(?<![0-9])(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})(?:\s+года)?\s*(?:,|в)\s*(\d{1,2}):(\d{2})(?:\s*[–—]\s*|\s+-\s*|\s+до\s+)(\d{1,2}):(\d{2})(?![0-9:+Zz-])(?!\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\b)/giu
+  const numeric=/(?<![0-9])(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})[ T](\d{2}):(\d{2})(?:\s*[–—]\s*|\s+-\s*|\s+(?:до|по|to|until)\s+)(\d{2}):(\d{2})(?![0-9:+Zz-])(?!\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\b)/giu
+  const russian=/(?<![0-9])(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})(?:\s+года)?\s*(?:,|в)\s*(\d{1,2}):(\d{2})(?:\s*[–—]\s*|\s+-\s*|\s+(?:до|по|to|until)\s+)(\d{1,2}):(\d{2})(?![0-9:+Zz-])(?!\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\b)/giu
   function add(y,m,d,h,n,eh,en){
     const start=localTime(y,m,d,h,n),end=localTime(y,m,d,eh,en)
     if(start!==null&&end!==null&&end>start)result.push({start,end})
@@ -55,12 +55,16 @@ export function explicitIntervals(text){
 }
 export function timeRangeCount(text){
   let source=scan(text).prose.map(({line})=>maskInlineCode(line)).join('\n')
-  const full=/(?<!\d)\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?(?:\s*[–—]\s*|\s+-\s*|\s+до\s+)\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?/giu
+  const full=/(?<!\d)\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?(?:\s*[–—]\s*|\s+-\s*|\s+(?:до|по|to|until)\s+)\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?/giu
   const fullCount=[...source.matchAll(full)].slice(0,2).length
   source=source.replace(full,' ').replace(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?[+-]\d{2}:\d{2}/g,' ')
-  return Math.min(2,fullCount+[...source.matchAll(/(?<!\d)\d{1,2}:\d{2}\s*(?:[-–—]|до)\s*\d{1,2}:\d{2}(?!\d)/giu)].slice(0,2).length)
+  return Math.min(2,fullCount+[...source.matchAll(/(?<!\d)\d{1,2}:\d{2}\s*(?:[-–—]|до|по|to|until)\s*\d{1,2}:\d{2}(?!\d)/giu)].slice(0,2).length)
 }
 export const hasTimeRange=text=>timeRangeCount(text)>0
+export function hasDurationHint(text){
+  const source=scan(text).prose.map(({line})=>maskInlineCode(line)).join('\n')
+  return /(?:^|[\s,.;(])(?:на|длительностью|for|duration)\s+(?:\d{1,3}|полтора|два|две|три|четыре|пять|half|one|two|three)\s*(?:час(?:а|ов)?|минут(?:а|ы)?|мин\.?|hours?|hrs?|minutes?|mins?)(?=$|[\s,.;)!])/iu.test(source)
+}
 export function calendarDescription(text){
   const source=setCompleted(stripImages(text),false), {lines,prose}=scan(source)
   const refs=new Map(attachmentRefs(source).map(({id,name})=>['[Вложение: '+name+'](moroshka-asset:'+id+')','Вложение: '+name]))

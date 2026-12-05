@@ -25,8 +25,8 @@ internal class CalendarBridge(private val activity: Activity) {
         private val russian = Regex("(?<![0-9])(\\d{1,2})\\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\\s+(\\d{4})(?:\\s+года)?\\s*(?:,|в)\\s*(полдень|\\d{1,2}:\\d{2})(?![0-9:+Zz-])(?!\\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\\b)", RegexOption.IGNORE_CASE)
         private val months = listOf("января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря")
         data class Interval(val start: Long, val end: Long)
-        private val numericInterval = Regex("""(?<![0-9])(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})[ T](\d{2}):(\d{2})(?:\s*[–—]\s*|\s+-\s*|\s+до\s+)(\d{2}):(\d{2})(?![0-9:+Zz-])(?!\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\b)""", RegexOption.IGNORE_CASE)
-        private val russianInterval = Regex("""(?<![0-9])(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})(?:\s+года)?\s*(?:,|в)\s*(\d{1,2}):(\d{2})(?:\s*[–—]\s*|\s+-\s*|\s+до\s+)(\d{1,2}):(\d{2})(?![0-9:+Zz-])(?!\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\b)""", RegexOption.IGNORE_CASE)
+        private val numericInterval = Regex("""(?<![0-9])(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})[ T](\d{2}):(\d{2})(?:\s*[–—]\s*|\s+-\s*|\s+(?:до|по|to|until)\s+)(\d{2}):(\d{2})(?![0-9:+Zz-])(?!\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\b)""", RegexOption.IGNORE_CASE)
+        private val russianInterval = Regex("""(?<![0-9])(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})(?:\s+года)?\s*(?:,|в)\s*(\d{1,2}):(\d{2})(?:\s*[–—]\s*|\s+-\s*|\s+(?:до|по|to|until)\s+)(\d{1,2}):(\d{2})(?![0-9:+Zz-])(?!\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\b)""", RegexOption.IGNORE_CASE)
         private fun dateSource(text: String) = MarkdownMetadata.proseLines(text).joinToString("\n") { (_, line) -> MarkdownMetadata.outsideInlineCode(line) }
         fun explicitIntervals(text: String): List<Interval> {
             val source = dateSource(text); val result = mutableListOf<Interval>()
@@ -49,11 +49,12 @@ internal class CalendarBridge(private val activity: Activity) {
         }
         fun timeRangeCount(text: String): Int {
             val source = dateSource(text)
-            val full = Regex("""(?<!\d)\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?(?:\s*[–—]\s*|\s+-\s*|\s+до\s+)\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?""", RegexOption.IGNORE_CASE)
+            val full = Regex("""(?<!\d)\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?(?:\s*[–—]\s*|\s+-\s*|\s+(?:до|по|to|until)\s+)\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?""", RegexOption.IGNORE_CASE)
             val fullCount = full.findAll(source).take(2).count()
             val remaining = source.replace(full, " ").replace(Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?[+-]\d{2}:\d{2}"""), " ")
-            return minOf(2, fullCount + Regex("""(?<!\d)\d{1,2}:\d{2}\s*(?:[-–—]|до)\s*\d{1,2}:\d{2}(?!\d)""", RegexOption.IGNORE_CASE).findAll(remaining).take(2).count())
+            return minOf(2, fullCount + Regex("""(?<!\d)\d{1,2}:\d{2}\s*(?:[-–—]|до|по|to|until)\s*\d{1,2}:\d{2}(?!\d)""", RegexOption.IGNORE_CASE).findAll(remaining).take(2).count())
         }
+        fun hasDurationHint(text: String): Boolean = Regex("""(?:^|[\s,.;(])(?:на|длительностью|for|duration)\s+(?:\d{1,3}|полтора|два|две|три|четыре|пять|half|one|two|three)\s*(?:час(?:а|ов)?|минут(?:а|ы)?|мин\.?|hours?|hrs?|minutes?|mins?)(?=$|[\s,.;)!])""", RegexOption.IGNORE_CASE).containsMatchIn(dateSource(text))
         private fun interval(text: String, times: List<Long>): Interval? {
             val value = explicitIntervals(text).singleOrNull() ?: return null
             return value.takeIf { timeRangeCount(text) == 1 && times.all { time -> time == it.start } }
@@ -73,7 +74,7 @@ internal class CalendarBridge(private val activity: Activity) {
                 .putExtra(CalendarContract.Events.DESCRIPTION, eventDescription(note.text))
             val times = explicitTimes(dateSource)
             val range = interval(dateSource, times)
-            val start = range?.start ?: if (timeRangeCount(dateSource) == 0) times.singleOrNull() else null
+            val start = if (hasDurationHint(dateSource)) null else (range?.start ?: if (timeRangeCount(dateSource) == 0) times.singleOrNull() else null)
             if (start != null) {
                 val end = range?.end ?: runCatching { Math.addExact(start, 60 * 60 * 1000L) }.getOrNull()
                 if (end != null) {
@@ -168,8 +169,8 @@ internal class CalendarBridge(private val activity: Activity) {
     private fun chooseTime(calendar: Choice, p: Pending) {
         val times = explicitTimes(p.dateSource)
         val range = interval(p.dateSource, times)
-        if (range != null) { insert(calendar, p, range.start, range.end); return }
-        if (timeRangeCount(p.dateSource) > 0) { pickTime(calendar, p, true, times.singleOrNull()); return }
+        if (range != null && !hasDurationHint(p.dateSource)) { insert(calendar, p, range.start, range.end); return }
+        if (timeRangeCount(p.dateSource) > 0 || hasDurationHint(p.dateSource)) { pickTime(calendar, p, true, times.singleOrNull()); return }
         when (times.size) {
             1 -> insert(calendar, p, times.first(), Math.addExact(times.first(), 3600000L))
             in 2..10 -> {

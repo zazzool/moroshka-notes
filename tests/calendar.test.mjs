@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {explicitTimes,explicitIntervals,hasTimeRange,calendarDescription,makeIcs,googleCalendarUrl,toLocalInput,fromLocalInput} from '../web/calendar.mjs'
+import {explicitTimes,explicitIntervals,hasTimeRange,hasDurationHint,calendarDescription,makeIcs,googleCalendarUrl,toLocalInput,fromLocalInput} from '../web/calendar.mjs'
 
 test('only unambiguous valid explicit dates are used without inventing fields',()=>{
   assert.equal(explicitTimes('8 марта 2026 года, полдень').length,1)
@@ -20,6 +20,10 @@ test('only unambiguous valid explicit dates are used without inventing fields',(
   assert.equal(explicitIntervals('2026-03-08 23:00–01:00').length,0)
   assert.equal(hasTimeRange('2026-03-08 23:00–01:00'),true)
   assert.equal(hasTimeRange('`12:00–13:30`'),false)
+  assert.equal(hasTimeRange('12:00 to 13:30'),true)
+  assert.equal(hasDurationHint('Встреча на 2 часа'),true)
+  assert.equal(hasDurationHint('`на 2 часа`'),false)
+  assert.equal(explicitIntervals('2026-03-08 12:00 to 13:30')[0].end-interval.start,90*60*1000)
   assert.equal(hasTimeRange('2026-03-08T12:00-03:00'),false)
   assert.equal(hasTimeRange('2026-03-08T12:00Z–2026-03-08T13:30Z'),true)
   assert.equal(explicitIntervals('2026-03-08T12:00-14:00').length,0)

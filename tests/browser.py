@@ -144,6 +144,11 @@ def calendar_and_plans_check(origin, browser):
     expect(page.locator("#calendar-dialog")).to_be_visible()
     assert page.locator("#calendar-end").input_value() == ""
     page.locator("#calendar-cancel").click()
+    page.get_by_label("Markdown").fill("# Встреча\n\n2026-03-08 12:00–13:30 на 2 часа")
+    page.locator("#calendar-add").click()
+    expect(page.locator("#calendar-dialog")).to_be_visible()
+    expect(page.locator("#calendar-hint")).to_contain_text("Уточните")
+    page.locator("#calendar-cancel").click()
     page.get_by_label("Markdown").fill(original)
     connect(page)
     page.locator("#sync").click()

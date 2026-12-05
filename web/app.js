@@ -1,7 +1,7 @@
 import { encodeArchive, decodeArchiveBundle, planRestore, maxArchiveBytes } from '/backup.mjs'
 import { pullSnapshot } from '/sync-pull.mjs'
 import { applyProposal, appendLink, categoryLabels, validatePlans, appendSuggestedTask } from '/knowledge.mjs'
-import { explicitTimes, explicitIntervals, timeRangeCount, calendarDescription, makeIcs, googleCalendarUrl, toLocalInput, fromLocalInput } from '/calendar.mjs'
+import { explicitTimes, explicitIntervals, timeRangeCount, hasDurationHint, calendarDescription, makeIcs, googleCalendarUrl, toLocalInput, fromLocalInput } from '/calendar.mjs'
 import { titleOf, linksOf, tagsOf, scan } from '/markdown.mjs'
 import { imageRefs, appendImage, stripImages, composeImages, feedContent, isCompleted, setCompleted } from '/media-format.mjs'
 import { getImage, saveImage, importPhoto, pullImages, pushImages } from '/media-store.mjs'
@@ -642,10 +642,10 @@ function openCalendar(source,eventTitle,dateSource,force=false){
   const times=explicitTimes(withoutCaptureTitle), intervals=explicitIntervals(withoutCaptureTitle), preferred=savedCalendar()
   const ranges=timeRangeCount(withoutCaptureTitle)
   const interval=ranges===1&&intervals.length===1&&times.every(value=>value===intervals[0].start)?intervals[0]:null
-  const ambiguousRange=ranges>0&&!interval
+  const ambiguousRange=(ranges>0&&!interval)||hasDurationHint(withoutCaptureTitle)
   const start=interval?.start??(times.length===1?times[0]:null)
   const end=interval?.end??(start!==null&&!ambiguousRange?start+3600000:null)
-  if(!force&&preferred&&start!==null&&end!==null&&times.length<=1){deliverCalendar(source,eventTitle,start,end,preferred);return}
+  if(!force&&preferred&&!ambiguousRange&&start!==null&&end!==null&&times.length<=1){deliverCalendar(source,eventTitle,start,end,preferred);return}
   calendarPending={source,eventTitle};calendarEndEdited=ambiguousRange
   $('calendar-event-title').value=eventTitle
   $('calendar-time').value=start===null?'':toLocalInput(start)
