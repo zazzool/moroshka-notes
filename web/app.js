@@ -627,6 +627,11 @@ function deliverCalendar(source,eventTitle,start,provider){
     $('saved').textContent='Файл скачан · импортируйте его в календарь'
   }else throw Error('Выберите календарь')
 }
+function showCalendarTime(){
+  const timestamp=fromLocalInput($('calendar-time').value)
+  $('calendar-friendly-time').textContent=timestamp===null?'':new Intl.DateTimeFormat('ru-RU',
+    {day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(timestamp))
+}
 function openCalendar(source,eventTitle,dateSource,force=false){
   currentPinned(source,true)
   // The automatically generated note heading is the capture date, not an event date.
@@ -636,6 +641,7 @@ function openCalendar(source,eventTitle,dateSource,force=false){
   calendarPending={source,eventTitle}
   $('calendar-event-title').value=eventTitle
   $('calendar-time').value=times.length===1?toLocalInput(times[0]):''
+  showCalendarTime()
   $('calendar-provider').value=preferred||'ics'
   $('calendar-hint').textContent=times.length>1?'В заметке несколько дат. Выберите время события.':'Укажите время и способ добавления. Событие займёт один час.'
   $('calendar-status').textContent='Файл нужно импортировать в выбранный календарь; Google откроет форму для сохранения.'
@@ -1056,6 +1062,7 @@ function start() {
   $('processing-settings').onclick=processingSettings
   $('calendar-add').onclick = () => { try { persistEditor(); const n=notes.get(selected); if(n)openCalendar({...n},title(n),n.text) } catch(error) { report(error) } }
   $('calendar-choose').onclick = () => { try { persistEditor(); const n=notes.get(selected); if(n)openCalendar({...n},title(n),n.text,true) } catch(error) { report(error) } }
+  $('calendar-time').oninput = showCalendarTime
   $('calendar-cancel').onclick = () => $('calendar-dialog').close()
   $('calendar-dialog').addEventListener('close',()=>{calendarPending=null})
   $('calendar-confirm').onclick = () => {

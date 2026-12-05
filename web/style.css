@@ -104,6 +104,8 @@ details{margin:18px 0}summary{cursor:pointer;min-height:48px;padding:12px 0}deta
 
 #knowledge-dialog{width:min(600px,94vw);max-height:90dvh;overflow:auto}
 #calendar-dialog{max-height:90dvh;overflow:auto}
+#calendar-friendly-time{margin:-16px 0 16px;font-size:13px;color:var(--muted)}
+#calendar-friendly-time:empty{display:none}
 #knowledge-status{color:var(--muted);font-size:13px;white-space:pre-wrap}
 #knowledge-body,.knowledge-results{display:grid;gap:8px}
 #knowledge-body button{text-align:left;overflow-wrap:anywhere}
