@@ -966,15 +966,27 @@ class MainActivity : Activity() {
                             if (item.getString("kind") == "event") addToCalendar(note, title, item.getString("quote"))
                             else {
                                 val line = "- [ ] " + title
-                                if (note.text.lines().any { it == line }) notice("Такая задача уже есть в заметке.")
-                                else AlertDialog.Builder(this).setMessage("Добавить в заметку?\n\n$line")
-                                    .setNegativeButton("Отмена", null).setPositiveButton("Добавить") { _, _ -> safely {
+                                val quote = item.getString("quote")
+                                AlertDialog.Builder(this).setTitle(title)
+                                    .setMessage("Куда добавить задачу? Для передачи в другое приложение откроется системное меню; сохранение завершите в выбранном приложении.")
+                                    .setNegativeButton("Отмена", null)
+                                    .setNeutralButton("В приложение") { _, _ -> safely {
                                         knowledgeUnchanged(note)
-                                        val field = requireNotNull(editor)
-                                        val existing = field.text.toString()
-                                        val separator = if (existing.endsWith("\n\n")) "" else if (existing.endsWith("\n")) "\n" else "\n\n"
-                                        field.setText(existing + separator + line + "\n")
-                                        flush()
+                                        val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
+                                            .putExtra(Intent.EXTRA_SUBJECT, title)
+                                            .putExtra(Intent.EXTRA_TEXT, if (quote == title) title else title + "\n\n" + quote)
+                                        startActivity(Intent.createChooser(intent, "Передать задачу"))
+                                    } }
+                                    .setPositiveButton("В заметку") { _, _ -> safely {
+                                        knowledgeUnchanged(note)
+                                        if (note.text.lines().any { it == line }) notice("Такая задача уже есть в заметке.")
+                                        else {
+                                            val field = requireNotNull(editor)
+                                            val existing = field.text.toString()
+                                            val separator = if (existing.endsWith("\n\n")) "" else if (existing.endsWith("\n")) "\n" else "\n\n"
+                                            field.setText(existing + separator + line + "\n")
+                                            flush()
+                                        }
                                     } }.show()
                             }
                         } }.setNegativeButton("Закрыть", null).show()

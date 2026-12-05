@@ -23,6 +23,30 @@ internal class CalendarBridge(private val activity: Activity) {
         private val offsetTime = Regex("(?<![0-9])\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})(?![0-9])")
         private val russian = Regex("(?<![0-9])(\\d{1,2})\\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\\s+(\\d{4})(?:\\s+года)?\\s*(?:,|в)\\s*(полдень|\\d{1,2}:\\d{2})(?![0-9:])", RegexOption.IGNORE_CASE)
         private val months = listOf("января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря")
+        private val importedMetadata = Regex("^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->\\r?$")
+        /** Keep user Markdown, but do not leak internal import metadata to calendar services. */
+        fun eventDescription(text: String): String {
+            val source = NoteState.display(PhotoStore.strip(text))
+            val prose = MarkdownMetadata.proseLines(source).map { it.first }.toSet()
+            return source.split('\n').mapIndexedNotNull { index, line ->
+                if (index in prose && importedMetadata.matches(line)) null else line
+            }.joinToString("\n").trim()
+        }
+        fun handoffIntent(note: Note, title: String, dateSource: String, location: String?): Intent {
+            val intent = Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
+                .putExtra(CalendarContract.Events.TITLE, title)
+                .putExtra(CalendarContract.Events.DESCRIPTION, eventDescription(note.text))
+            val start = explicitTimes(dateSource).singleOrNull()
+            if (start != null) {
+                val end = runCatching { Math.addExact(start, 60 * 60 * 1000L) }.getOrNull()
+                if (end != null) {
+                    intent.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
+                    intent.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end)
+                }
+            }
+            location?.let { intent.putExtra(CalendarContract.Events.EVENT_LOCATION, it) }
+            return intent
+        }
         fun explicitTimes(text: String): List<Long> {
             val result = mutableListOf<Long>()
             for (m in timestamp.findAll(text)) {
@@ -66,11 +90,7 @@ internal class CalendarBridge(private val activity: Activity) {
         val p = pending ?: return
         pending = null
         try {
-            val intent = Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
-                .putExtra(CalendarContract.Events.TITLE, p.title)
-                .putExtra(CalendarContract.Events.DESCRIPTION, NoteState.display(PhotoStore.strip(p.note.text)))
-            p.location?.let { intent.putExtra(CalendarContract.Events.EVENT_LOCATION, it) }
-            activity.startActivity(intent)
+            activity.startActivity(handoffIntent(p.note, p.title, p.dateSource, p.location))
         } catch (_: Exception) { show("Не найдено приложение календаря. Подключите календарь или установите приложение.") }
     }
     private fun proceed() {
@@ -133,7 +153,7 @@ internal class CalendarBridge(private val activity: Activity) {
                 val values = ContentValues().apply {
                     put(CalendarContract.Events.CALENDAR_ID, calendar.id)
                     put(CalendarContract.Events.TITLE, p.title)
-                    put(CalendarContract.Events.DESCRIPTION, NoteState.display(PhotoStore.strip(p.note.text)))
+                    put(CalendarContract.Events.DESCRIPTION, eventDescription(p.note.text))
                     put(CalendarContract.Events.DTSTART, start)
                     put(CalendarContract.Events.DTEND, Math.addExact(start, 60 * 60 * 1000L))
                     put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
