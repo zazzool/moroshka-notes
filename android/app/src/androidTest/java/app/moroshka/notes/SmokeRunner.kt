@@ -466,6 +466,12 @@ class SmokeRunner : Instrumentation() {
         check("```\n[Два](two.md)\n```" in imported.notes.single { it.title == "Один" }.text)
         check(MarkdownImport.parse(archive.inputStream()).notes == imported.notes)
         check(BackupArchive.decode(BackupArchive.encode(imported.notes, { imported.images[it] }, { imported.attachments[it] })).map { it.note } == imported.notes)
+        val htmlSource = "<html><body><h1>Страница</h1><p>Текст <b>важный</b></p></body></html>"
+        val html = MarkdownImport.parse(zip(mapOf("folder/page.html" to htmlSource.toByteArray())).inputStream())
+        val htmlNote = html.notes.single()
+        check(htmlNote.title == "Страница" && "Текст" in htmlNote.text)
+        val htmlRef = AttachmentStore.refs(htmlNote.text).single()
+        check(html.attachments[htmlRef.id]!!.contentEquals(htmlSource.toByteArray()))
         check(runCatching { MarkdownImport.parse(zip(mapOf("../bad.md" to "bad".toByteArray())).inputStream()) }.isFailure)
         val md5 = java.security.MessageDigest.getInstance("MD5").digest(imageBytes).joinToString("") { "%02x".format(it) }
         val enml = """<?xml version="1.0"?><!DOCTYPE en-note SYSTEM "http://xml.evernote.com/pub/enml2.dtd"><en-note><div><b>Пример</b></div><div><en-todo checked="true"/>Задача</div><en-media type="image/jpeg" hash="$md5"/></en-note>"""

@@ -52,6 +52,7 @@ internal object MarkdownImport {
                 val name = path(entry.name)
                 require(seen.add(name)) { "В архиве повторяется путь файла" }
                 val note = name.endsWith(".md", true) || name.endsWith(".markdown", true) || name.endsWith(".txt", true)
+                val html = name.endsWith(".html", true) || name.endsWith(".htm", true)
                 val json = name.endsWith(".json", true)
                 val enex = name.endsWith(".enex", true)
                 val image = name.endsWith(".jpg", true) || name.endsWith(".jpeg", true)
@@ -60,13 +61,14 @@ internal object MarkdownImport {
                     val count = zip.read(buffer); if (count < 0) break
                     total += count
                     require(total <= maxTotal) { "Распакованный архив слишком велик" }
-                    require(bytes.size() + count <= if (note || json) maxFile else if (enex) maxTotal else AttachmentStore.maxBytes) { "Файл в архиве слишком велик" }
+                    require(bytes.size() + count <= if (note || json || html) maxFile else if (enex) maxTotal else AttachmentStore.maxBytes) { "Файл в архиве слишком велик" }
                     bytes.write(buffer, 0, count)
                 }
-                if (note) {
+                if (note || html) {
                     val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                         .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
-                    files[name] = text
+                    files[name] = if (html) EvernoteImport.markdown(text) else text
+                    if (html && bytes.size() > 0) assets[name] = bytes.toByteArray()
                 } else if (json) {
                     val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                         .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
@@ -101,7 +103,7 @@ internal object MarkdownImport {
             val name = target.substringBefore('#')
             if (name.isBlank()) return null
             val relative = resolve(base, name) ?: return null
-            val candidates = listOf(relative, "$relative.md", "$relative.markdown", "$relative.txt")
+            val candidates = listOf(relative, "$relative.md", "$relative.markdown", "$relative.txt", "$relative.html", "$relative.htm")
                 .flatMap { paths[it.lowercase(java.util.Locale.ROOT)].orEmpty() }.distinct()
             val found = if (candidates.size == 1) candidates.single() else if (candidates.isEmpty() && '/' !in name)
                 basenames[name.lowercase(java.util.Locale.ROOT)]?.singleOrNull() else null
@@ -122,6 +124,7 @@ internal object MarkdownImport {
                 importedAssets[id] = content; usedPaths.add(path); noteAssets[id] = path.substringAfterLast('/')
                 return true
             }
+            if (name.endsWith(".html", true) || name.endsWith(".htm", true)) attach(name)
             val linkSafe = original.split('\n').mapIndexed { index, line ->
                 if (index !in prose || '`' in line) line else {
                     val withWiki = wikiLink.replace(line) { match ->

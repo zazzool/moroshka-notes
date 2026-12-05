@@ -62,8 +62,10 @@ internal object EvernoteImport {
         require(title.length <= 2048 && content.toByteArray(Charsets.UTF_8).size <= 384 * 1024 && tags.size <= 1024 && resources.size <= 128) { "Заметка Evernote слишком велика" }
         return Draft(title, content, tags, created, updated, resources)
     }
-    private fun markdown(enml: String): String {
-        var html = enml.replace(Regex("(?is)<\\?xml[^?]*\\?>"), "")
+    internal fun markdown(enml: String): String {
+        var html = enml.replace(Regex("(?is)<h([1-6])\\b[^>]*>")) { "<p>" + "#".repeat(it.groupValues[1].toInt()) + " " }
+            .replace(Regex("(?is)</h[1-6]\\s*>"), "</p>")
+            .replace(Regex("(?is)<\\?xml[^?]*\\?>"), "")
             .replace(Regex("(?is)<!DOCTYPE\\s+en-note\\s+[^>]*>"), "")
             .replace(Regex("(?i)<en-note[^>]*>"), "<div>")
             .replace(Regex("(?i)</en-note\\s*>"), "</div>")
