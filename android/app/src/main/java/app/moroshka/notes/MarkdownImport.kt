@@ -39,6 +39,7 @@ internal object MarkdownImport {
     fun parse(input: InputStream): Result {
         val files = linkedMapOf<String, String>()
         val keepFiles = linkedMapOf<String, Pair<String, org.json.JSONObject>>()
+        val enexFiles = linkedMapOf<String, ByteArray>()
         val images = linkedMapOf<String, ByteArray>()
         val seen = mutableSetOf<String>()
         var total = 0; var entries = 0; var unsupported = 0
@@ -51,14 +52,15 @@ internal object MarkdownImport {
                 require(seen.add(name)) { "В архиве повторяется путь файла" }
                 val note = name.endsWith(".md", true) || name.endsWith(".markdown", true) || name.endsWith(".txt", true)
                 val json = name.endsWith(".json", true)
+                val enex = name.endsWith(".enex", true)
                 val image = name.endsWith(".jpg", true) || name.endsWith(".jpeg", true)
                 val bytes = ByteArrayOutputStream(); val buffer = ByteArray(8192)
                 while (true) {
                     val count = zip.read(buffer); if (count < 0) break
                     total += count
                     require(total <= maxTotal) { "Распакованный архив слишком велик" }
-                    if (note || json || image) {
-                        require(bytes.size() + count <= if (note || json) maxFile else PhotoStore.maxBytes) { "Файл в архиве слишком велик" }
+                    if (note || json || image || enex) {
+                        require(bytes.size() + count <= if (note || json) maxFile else if (enex) maxTotal else PhotoStore.maxBytes) { "Файл в архиве слишком велик" }
                         bytes.write(buffer, 0, count)
                     }
                 }
@@ -77,6 +79,8 @@ internal object MarkdownImport {
                     if (obj != null && obj.opt("title") is String && (obj.opt("textContent") is String || obj.opt("listContent") is org.json.JSONArray) && !obj.optBoolean("isTrashed"))
                         keepFiles[name] = text to obj
                     else unsupported++
+                } else if (enex) {
+                    enexFiles[name] = bytes.toByteArray()
                 } else if (image) {
                     val content = bytes.toByteArray()
                     if (runCatching { PhotoStore.verify(PhotoStore.hash(content), content) }.isSuccess) images[name] = content else unsupported++
@@ -84,7 +88,7 @@ internal object MarkdownImport {
                 zip.closeEntry()
             }
         }
-        require(files.isNotEmpty() || keepFiles.isNotEmpty()) { "В архиве не найдены Markdown, текстовые заметки или заметки Google Keep" }
+        require(files.isNotEmpty() || keepFiles.isNotEmpty() || enexFiles.isNotEmpty()) { "В архиве не найдены заметки поддерживаемых форматов" }
         val titles = files.mapValues { (name, text) ->
             val title = MarkdownMetadata.title(text)
             if (title == "Без названия") name.substringAfterLast('/').substringBeforeLast('.') else title
@@ -192,6 +196,14 @@ internal object MarkdownImport {
             val id = UUID.nameUUIDFromBytes(("moroshka-keep-import-v1\n" + name + "\n" + original).toByteArray(Charsets.UTF_8)).toString()
             notes.add(Note(id, text))
         }
+        for ((name, data) in enexFiles) {
+            val converted = EvernoteImport.parse(data.inputStream(), name)
+            notes.addAll(converted.notes)
+            importedImages.putAll(converted.images)
+            unsupported += converted.unsupported
+            unresolved += converted.unresolved
+        }
+        require(notes.size <= 10000) { "В архиве слишком много заметок" }
         unsupported += images.keys.count { it !in usedPaths }
         return Result(notes, importedImages, unsupported, unresolved)
     }

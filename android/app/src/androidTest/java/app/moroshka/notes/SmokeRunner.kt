@@ -459,6 +459,16 @@ class SmokeRunner : Instrumentation() {
         check(MarkdownImport.parse(archive.inputStream()).notes == imported.notes)
         check(BackupArchive.decode(BackupArchive.encode(imported.notes) { imported.images[it] }).map { it.note } == imported.notes)
         check(runCatching { MarkdownImport.parse(zip(mapOf("../bad.md" to "bad".toByteArray())).inputStream()) }.isFailure)
+        val md5 = java.security.MessageDigest.getInstance("MD5").digest(imageBytes).joinToString("") { "%02x".format(it) }
+        val enml = """<?xml version="1.0"?><!DOCTYPE en-note SYSTEM "http://xml.evernote.com/pub/enml2.dtd"><en-note><div><b>Пример</b></div><div><en-todo checked="true"/>Задача</div><en-media type="image/jpeg" hash="$md5"/></en-note>"""
+        val enex = """<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE en-export SYSTEM "http://xml.evernote.com/pub/evernote-export4.dtd"><en-export><note><title>Evernote</title><created>20260308T120000Z</created><content><![CDATA[$enml]]></content><tag>важное</tag><resource><data encoding="base64">${Base64.encodeToString(imageBytes, Base64.NO_WRAP)}</data><mime>image/jpeg</mime></resource></note></en-export>"""
+        val ever = EvernoteImport.parse(enex.byteInputStream(), "Evernote.enex")
+        check(ever.notes.single().title == "Evernote" && ever.images.size == 1 && ever.unsupported == 0)
+        check("Задача" in ever.notes.single().text && "#важное" in ever.notes.single().text)
+        check(PhotoStore.refs(ever.notes.single().text).single() in ever.images)
+        check("moroshka-evernote-json-base64" !in NotePresentation.render(ever.notes.single().text, Color.MAGENTA) { _, _ -> }.toString())
+        check(MarkdownImport.parse(zip(mapOf("Evernote.enex" to enex.toByteArray())).inputStream()).notes == ever.notes)
+        check(runCatching { EvernoteImport.parse("<!DOCTYPE en-export [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><en-export><note><title>&x;</title></note></en-export>".byteInputStream(), "bad.enex") }.isFailure)
         val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
             .setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, source)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

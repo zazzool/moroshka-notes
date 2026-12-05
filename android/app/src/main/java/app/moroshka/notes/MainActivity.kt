@@ -610,7 +610,7 @@ class MainActivity : Activity() {
         }
     }
     private fun menu() {
-        AlertDialog.Builder(this).setItems(arrayOf("Импорт .md", "Папка для сохранения", "Удалить заметки", "Подключить другое устройство", "Развернуть свой сервер", "Настроить сервер", "Сохранить архив библиотеки", "Восстановить из архива", "Корзина на устройстве", "Синхронизация", "Фон главного экрана", "Обработка заметок и OpenRouter", "Импорт ZIP · Markdown / Google Keep")) { _, index ->
+        AlertDialog.Builder(this).setItems(arrayOf("Импорт .md", "Папка для сохранения", "Удалить заметки", "Подключить другое устройство", "Развернуть свой сервер", "Настроить сервер", "Сохранить архив библиотеки", "Восстановить из архива", "Корзина на устройстве", "Синхронизация", "Фон главного экрана", "Обработка заметок и OpenRouter", "Импорт ZIP / Evernote ENEX")) { _, index ->
             if (index == 0) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), 1)
             else if (index == 1) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 4)
@@ -711,7 +711,18 @@ class MainActivity : Activity() {
         val progress = AlertDialog.Builder(this).setMessage("Проверяем архив…").setCancelable(false).create()
         progress.show(); syncing = true
         worker.execute {
-            val parsed = runCatching { requireNotNull(contentResolver.openInputStream(uri)).use { MarkdownImport.parse(it) } }
+            val parsed = runCatching {
+                val name = runCatching {
+                    contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    }
+                }.getOrNull()?.replace(Regex("[\\r\\n\\p{Cntrl}]+"), " ")?.take(200).orEmpty().ifBlank { "evernote.enex" }
+                requireNotNull(contentResolver.openInputStream(uri)).buffered().use { input ->
+                    input.mark(4)
+                    val first = input.read(); val second = input.read(); input.reset()
+                    if (first == 'P'.code && second == 'K'.code) MarkdownImport.parse(input) else EvernoteImport.parse(input, name)
+                }
+            }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 syncing = false; progress.dismiss()

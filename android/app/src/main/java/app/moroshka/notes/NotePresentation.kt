@@ -32,7 +32,7 @@ internal object NotePresentation {
     private val heading = Regex("^ {0,3}(#{1,6})[ \\t]+(.+?)\\s*$")
     private val coordinates = Regex("Место записи: (-?\\d{1,2}\\.\\d{6}), (-?\\d{1,3}\\.\\d{6})")
     private val importPath = Regex("^<!-- moroshka-import-path-base64: [A-Za-z0-9+/=]+ -->$")
-    private val keepMetadata = Regex("^<!-- moroshka-keep-json-base64: [A-Za-z0-9+/=]+ -->$")
+    private val keepMetadata = Regex("^<!-- moroshka-(?:keep|evernote)-json-base64: [A-Za-z0-9+/=]+ -->$")
     fun locations(markdown: String): List<String> = MarkdownMetadata.proseLines(markdown).mapNotNull { (_, line) ->
         coordinates.matchEntire(line.trim())?.let { it.groupValues[1] + "," + it.groupValues[2] }
     }.distinct()

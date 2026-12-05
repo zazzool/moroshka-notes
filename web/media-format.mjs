@@ -35,7 +35,7 @@ export function appendImage(text,id){
 }
 export function feedContent(text){
   const body=scan(setCompleted(text,false)).prose.map(({line})=>line.trim())
-    .filter(line=>line&&!/^<!-- moroshka-(?:import-path|keep-json)-base64: [A-Za-z0-9+/=]+ -->$/.test(line)&&!/^#{1,6}(?:\s|$)/.test(line)&&!reference.test(line)&&!/^(?:#[\p{L}\p{N}_-]+\s*)+$/u.test(line))
+    .filter(line=>line&&!/^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->$/.test(line)&&!/^#{1,6}(?:\s|$)/.test(line)&&!reference.test(line)&&!/^(?:#[\p{L}\p{N}_-]+\s*)+$/u.test(line))
     .join(' ').replace(/\[\[([^\]]+)\]\]/g,'$1').replace(/\s+/g,' ').trim()
   const title=titleOf(text)
   return {body:body|| (title!=='Без названия'?title:imageRefs(text).length?'Фотозаметка':'Пустая заметка'),
