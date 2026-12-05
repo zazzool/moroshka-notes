@@ -837,6 +837,17 @@ class MainActivity : Activity() {
                         }
                     }
                     "geo" -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:$value?q=" + android.net.Uri.encode(value))))
+                    "asset" -> {
+                        val ref = AttachmentStore.refs(field.text.toString()).firstOrNull { it.id == value }
+                        if (ref == null || vault.attachments.read(value) == null) notice("Вложение пока не загружено. Синхронизируйте библиотеку.")
+                        else {
+                            val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".camera", vault.attachments.file(value))
+                            val extension = ref.name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+                            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+                            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            startActivity(Intent.createChooser(intent, "Открыть вложение"))
+                        }
+                    }
                     "url" -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(value)))
                 }
             } }
@@ -1764,7 +1775,7 @@ class MainActivity : Activity() {
             } else if (requestCode == 6) {
                 archiveWork("Сохранение архива…") {
                     val notes = vault.all()
-                    val bytes = BackupArchive.encode(notes,vault.photos::read)
+                    val bytes = BackupArchive.encode(notes,vault.photos::read,vault.attachments::read)
                     requireNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes); it.flush() }
                     "Архив сохранён. Заметок: " + notes.size
                 }
@@ -1789,7 +1800,7 @@ class MainActivity : Activity() {
                 val id = requireNotNull(exportId)
                 exportId = null
                 archiveWork("Сохранение заметки с вложениями…") {
-                    val bytes = BackupArchive.encode(listOf(vault.read(id)),vault.photos::read)
+                    val bytes = BackupArchive.encode(listOf(vault.read(id)),vault.photos::read,vault.attachments::read)
                     requireNotNull(contentResolver.openOutputStream(uri,"wt")).use{it.write(bytes);it.flush()}
                     "Заметка и её вложения сохранены в переносимый архив."
                 }

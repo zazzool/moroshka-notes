@@ -20,6 +20,7 @@ class Vault(context: Context) {
     data class SavedVersion(val revision: String, val archivedAt: Long)
     data class TrashEntry(val name: String, val title: String, val modifiedAt: Long)
     internal val photos = PhotoStore(context)
+    internal val attachments = AttachmentStore(context)
     private val backup = DocumentBackup(context)
     private val dir = File(context.filesDir, "vault").apply { mkdirs() }
     private val trash = File(context.filesDir, "trash").apply { mkdirs() }
@@ -81,6 +82,7 @@ class Vault(context: Context) {
     fun restoreArchive(bytes: ByteArray): BackupArchive.Result = synchronized(writeLock) {
         val bundle = BackupArchive.decodeBundle(bytes)
         for ((id,data) in bundle.images) photos.save(data,id)
+        for ((id,data) in bundle.attachments) attachments.save(data,id)
         restoreEntries(bundle.notes, true)
     }
 
@@ -190,6 +192,7 @@ class Vault(context: Context) {
                 conn.connectTimeout = 12000
                 conn.readTimeout = 30000
                 conn.setRequestProperty("Authorization", "Bearer $token")
+                conn.setRequestProperty("X-Moroshka-Capabilities", "assets-v1")
                 if (data != null) {
                     conn.requestMethod = method
                     conn.doOutput = true
@@ -216,11 +219,11 @@ class Vault(context: Context) {
         // Never apply a remote photo note before its immutable images have been stored.
         for (i in 0 until list.length()) {
             val row = list.getJSONObject(i)
-            if (row.has("text")) photos.pull(row.getString("text"),::api,::checkpoint)
+            if (row.has("text")) { photos.pull(row.getString("text"),::api,::checkpoint); attachments.pull(row.getString("text"),::api,::checkpoint) }
             else {
                 val id=row.getString("id")
                 val existing=initial[id]
-                if(existing!=null && KnowledgeApi.revision(existing.text)==row.getString("revision"))photos.pull(existing.text,::api,::checkpoint)
+                if(existing!=null && KnowledgeApi.revision(existing.text)==row.getString("revision")) { photos.pull(existing.text,::api,::checkpoint); attachments.pull(existing.text,::api,::checkpoint) }
             }
         }
         val remote = (0 until list.length()).map { list.getJSONObject(it) }.associateBy { it.getString("id") }.toMutableMap()
@@ -282,6 +285,7 @@ class Vault(context: Context) {
             // Missing UUID without a tombstone can mean server rollback or migration.
             // A null base is a conditional create, never an unconditional overwrite.
             photos.push(note.text,::api,::checkpoint)
+            attachments.push(note.text,::api,::checkpoint)
             val result = api("/api/notes/" + note.id, JSONObject().put("text", note.text)
                 .put("base", if (other == null) JSONObject.NULL else base ?: JSONObject.NULL))
             local { mark(note.id, result.getString("revision")) }

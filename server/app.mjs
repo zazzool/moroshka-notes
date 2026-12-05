@@ -7,6 +7,8 @@ import { intelligence } from './intelligence.mjs'
 import { openRouterConfig } from './openrouter-config.mjs'
 import { mcpResponse } from './mcp.mjs'
 import { openMedia } from './media.mjs'
+import { openAttachments } from './attachments.mjs'
+import { maxAttachmentBytes, attachmentRefs } from '../web/attachment-format.mjs'
 
 const assets = new Map([
   ['/', ['index.html', 'text/html; charset=utf-8']], ['/app.js', ['app.js', 'text/javascript']],
@@ -17,6 +19,8 @@ const assets = new Map([
   ['/processing.mjs',['processing.mjs','text/javascript']], ['/local-ocr.mjs',['local-ocr.mjs','text/javascript']],
   ['/media-format.mjs', ['media-format.mjs', 'text/javascript']],
   ['/media-store.mjs', ['media-store.mjs', 'text/javascript']],
+  ['/attachment-format.mjs', ['attachment-format.mjs', 'text/javascript']],
+  ['/attachment-store.mjs', ['attachment-store.mjs', 'text/javascript']],
   ['/style.css', ['style.css', 'text/css']], ['/icon.png', ['icon.png', 'image/png']], ['/sw.js', ['sw.js', 'text/javascript']],
   ['/assets/cloudberry.webp', ['assets/cloudberry.webp', 'image/webp']],
   ['/assets/hero-day.webp', ['assets/hero-day.webp', 'image/webp']],
@@ -39,12 +43,12 @@ function json(res, status, body) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
   res.end(JSON.stringify(body))
 }
-async function payload(req) {
+async function payload(req, limit = maxBytes * 6 + 1024) {
   const parts = []
   let bytes = 0
   for await (const part of req) {
     bytes += part.length
-    if (bytes > maxBytes * 6 + 1024) throw new ApiError(413, 'Слишком большой запрос')
+    if (bytes > limit) throw new ApiError(413, 'Слишком большой запрос')
     parts.push(part)
   }
   try {
@@ -60,6 +64,7 @@ export function application(options, request = fetch) {
   if (mcpToken && (mcpToken.length < 24 || mcpToken === token || mcpToken === actionsToken)) throw Error('Нужен отдельный MCP_TOKEN длиной от 24 символов')
   const vault = openVault(dir)
   const media = openMedia(dir)
+  const attachments = openAttachments(dir)
   const configuration = openRouterConfig({dir,key:openrouterKey,model,embeddingModel,visionModel,request})
   const ai = intelligence({vault,dir,configuration,media,request})
   // Pairing requests are short-lived and live only in this process.
@@ -180,6 +185,18 @@ export function application(options, request = fetch) {
         }
       } else if (pathname.startsWith('/api/')) {
         requireKey(req, token)
+        if (req.method === 'POST' && pathname === '/api/assets/missing') {
+          const {ids}=await payload(req)
+          return json(res,200,{missing:attachments.missing(ids)})
+        }
+        if (get && pathname.startsWith('/api/assets/')) {
+          const id=pathname.slice('/api/assets/'.length)
+          return json(res,200,{id,data:attachments.read(id).toString('base64')})
+        }
+        if (req.method === 'PUT' && pathname.startsWith('/api/assets/')) {
+          const {data}=await payload(req,Math.ceil(maxAttachmentBytes/3)*4+1024)
+          return json(res,200,attachments.put(pathname.slice('/api/assets/'.length),data))
+        }
         if (req.method === 'POST' && pathname === '/api/media/missing') {
           const {ids}=await payload(req)
           return json(res,200,{missing:media.missing(ids)})
@@ -211,7 +228,10 @@ export function application(options, request = fetch) {
         }
         if (req.method === 'PUT' && pathname.startsWith('/api/notes/')) {
           const input = await payload(req)
+          const existing = vault.read(pathname.slice('/api/notes/'.length))
+          if (req.headers['x-moroshka-capabilities'] !== 'assets-v1' && (attachmentRefs(existing?.text || '').length || attachmentRefs(typeof input.text === 'string' ? input.text : '').length)) throw new ApiError(409, 'Обновите приложение для работы с вложениями')
           media.checkRefs(input.text)
+          attachments.checkRefs(input.text)
           const note=vault.put(pathname.slice('/api/notes/'.length), input)
           ai.invalidate(note.id,note.revision)
           return json(res, 200, note)
@@ -219,6 +239,8 @@ export function application(options, request = fetch) {
         if (req.method === 'DELETE' && pathname.startsWith('/api/notes/')) {
           const { base } = await payload(req)
           const id=pathname.slice('/api/notes/'.length)
+          const existing=vault.read(id)
+          if (req.headers['x-moroshka-capabilities'] !== 'assets-v1' && attachmentRefs(existing?.text || '').length) throw new ApiError(409, 'Обновите приложение для работы с вложениями')
           const removed=vault.remove(id,base)
           ai.invalidate(id)
           return json(res, 200, removed)

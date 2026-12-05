@@ -4,6 +4,7 @@ import { applyProposal, appendLink, categoryLabels } from '/knowledge.mjs'
 import { titleOf, linksOf, tagsOf, scan } from '/markdown.mjs'
 import { imageRefs, appendImage, stripImages, composeImages, feedContent, isCompleted, setCompleted } from '/media-format.mjs'
 import { getImage, saveImage, importPhoto, pullImages, pushImages } from '/media-store.mjs'
+import { getAttachment, saveAttachment, pullAttachments, pushAttachments } from '/attachment-store.mjs'
 import { operations, defaults, modes, normalizeModes, localMetadata, localSummary, localRank } from '/processing.mjs'
 import { installOcr, ocrReady, recognizeLocal } from '/local-ocr.mjs'
 
@@ -150,7 +151,7 @@ function newNote() {
   const n = create('# Новая заметка\n\n'); select(n.id); $('body').focus(); $('body').setSelectionRange(2,15)
 }
 async function api(path, method='GET', data) {
-  const res = await fetch(path,{ method, headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body: data ? JSON.stringify(data) : undefined,signal:AbortSignal.timeout(60000) })
+  const res = await fetch(path,{ method, headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Moroshka-Capabilities':'assets-v1'},body: data ? JSON.stringify(data) : undefined,signal:AbortSignal.timeout(60000) })
   const result = await res.json()
   if (!res.ok) throw Object.assign(Error(result.error || 'Ошибка сервера'),{status:res.status})
   return result
@@ -258,10 +259,10 @@ async function sync(automatic = false) {
     checkpoint()
     $('note-photos').dataset.key=''
     for(const r of remote){
-      if(typeof r.text==='string')await pullImages(r.text,api,checkpoint)
+      if(typeof r.text==='string'){await pullImages(r.text,api,checkpoint);await pullAttachments(r.text,api,checkpoint)}
       else{
         const local=notes.get(r.id)
-        if(local&&!local.dirty)await pullImages(local.text,api,checkpoint)
+        if(local&&!local.dirty){await pullImages(local.text,api,checkpoint);await pullAttachments(local.text,api,checkpoint)}
       }
     }
     checkpoint()
@@ -317,6 +318,7 @@ async function sync(automatic = false) {
       // A conditional create still refuses a concurrent write or tombstone.
       const sentText = n.text, sentBase = r ? n.base : null
       await pushImages(sentText,api,checkpoint)
+      await pushAttachments(sentText,api,checkpoint)
       const result = await api('/api/notes/'+id,'PUT',{text:sentText,base:sentBase})
       checkpoint()
       const latest = notes.get(id)
@@ -955,7 +957,7 @@ function start() {
       if(!n)return
       const name=title(n).replace(/[^\p{L}\p{N} _-]/gu,'_').slice(0,100)||'Moroshka-note'
       if(imageRefs(n.text).length){
-        await archiveOperation(async()=>downloadArchive(await encodeArchive([n],getImage),name+'.moroshka.json'))
+        await archiveOperation(async()=>downloadArchive(await encodeArchive([n],getImage,getAttachment),name+'.moroshka.json'))
         return
       }
       const a=document.createElement('a'),url=URL.createObjectURL(new Blob([n.text],{type:'text/markdown'}))
@@ -981,6 +983,7 @@ function start() {
     if (archiveText === null) return
     try {
       await pullImages(archiveText,api)
+      await pullAttachments(archiveText,api)
       const note = create(archiveText)
       $('server-archive').close()
       select(note.id)
@@ -988,7 +991,7 @@ function start() {
   }
   $('backup-export').onclick = () => {
     if ($('capture-text').value.trim()) return alertText('Сохраните черновик','В архив входят только сохранённые заметки.')
-    return archiveOperation(async () => downloadArchive(await encodeArchive(notes.values(),getImage)))
+    return archiveOperation(async () => downloadArchive(await encodeArchive(notes.values(),getImage,getAttachment)))
   }
   $('backup-import').onclick = () => $('backup-file').click()
   $('backup-file').onchange = async () => {
@@ -1000,6 +1003,7 @@ function start() {
       const bundle = await decodeArchiveBundle(new Uint8Array(await file.arrayBuffer()))
       const plan = await planRestore(bundle.notes, notes)
       for(const [id,bytes] of bundle.images)await saveImage(bytes,id)
+      for(const [id,bytes] of bundle.attachments)await saveAttachment(bytes,id)
       let added = 0
       for (const n of plan.additions) {
         try { put({...n,base:null,dirty:true}); added++ }

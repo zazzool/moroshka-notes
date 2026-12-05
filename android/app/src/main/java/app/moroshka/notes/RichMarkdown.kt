@@ -31,6 +31,7 @@ internal class RichMarkdown(context: Context, design: Design, onLink: (String, S
                     val uri = runCatching { Uri.parse(target) }.getOrNull() ?: return@linkResolver
                     when (uri.scheme?.lowercase(java.util.Locale.ROOT)) {
                         "moroshka" -> if (uri.host in listOf("note", "tag", "geo")) uri.getQueryParameter("value")?.let { onLink(requireNotNull(uri.host), it) }
+                        "moroshka-asset" -> uri.schemeSpecificPart?.takeIf { it.matches(Regex("[0-9a-f]{64}")) }?.let { onLink("asset", it) }
                         "http", "https", "mailto", "tel", "geo" -> onLink("url", target)
                     }
                 }

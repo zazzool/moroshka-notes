@@ -28,9 +28,10 @@ object BackupArchive {
         require(note.text.toByteArray(Charsets.UTF_8).size <= maxNoteBytes) { "Заметка в архиве больше 512 КиБ" }
     }
 
-    internal data class Bundle(val notes:List<Entry>,val images:Map<String,ByteArray>)
-    fun encode(notes: List<Note>): ByteArray = encode(notes,null)
-    internal fun encode(notes: List<Note>, readImage: ((String)->ByteArray?)?): ByteArray {
+    internal data class Bundle(val notes:List<Entry>,val images:Map<String,ByteArray>,val attachments:Map<String,ByteArray>)
+    fun encode(notes: List<Note>): ByteArray = encode(notes,null,null)
+    internal fun encode(notes: List<Note>, readImage: ((String)->ByteArray?)?): ByteArray = encode(notes,readImage,null)
+    internal fun encode(notes: List<Note>, readImage: ((String)->ByteArray?)?, readAttachment: ((String)->ByteArray?)?): ByteArray {
         require(notes.size <= maxNotes) { "В архиве не более 10 000 заметок" }
         val ids = mutableSetOf<String>()
         val entries = JSONArray()
@@ -49,8 +50,19 @@ object BackupArchive {
             require(imageLength<=maxBytes){"Архив больше 32 МиБ"}
             images.put(JSONObject().put("id",id).put("data",data))
         }
-        val result=JSONObject().put("format",format).put("version",if(refs.isEmpty())1 else 2).put("notes",entries)
-        if(refs.isNotEmpty())result.put("images",images)
+        val assetRefs=notes.flatMap{AttachmentStore.refs(it.text).map { ref -> ref.id }}.distinct()
+        val assets=JSONArray()
+        for(id in assetRefs){
+            val bytes=requireNotNull(readAttachment?.invoke(id)){"В архиве отсутствует вложение"}
+            AttachmentStore.verify(id,bytes)
+            val data=android.util.Base64.encodeToString(bytes,android.util.Base64.NO_WRAP)
+            imageLength+=data.length
+            require(imageLength<=maxBytes){"Архив больше 32 МиБ"}
+            assets.put(JSONObject().put("id",id).put("data",data))
+        }
+        val result=JSONObject().put("format",format).put("version",if(assetRefs.isNotEmpty())3 else if(refs.isEmpty())1 else 2).put("notes",entries)
+        if(refs.isNotEmpty() || assetRefs.isNotEmpty())result.put("images",images)
+        if(assetRefs.isNotEmpty())result.put("attachments",assets)
         return result
             .toString().toByteArray(Charsets.UTF_8).also {
                 require(it.size <= maxBytes) { "Архив больше 32 МиБ" }
@@ -77,7 +89,7 @@ object BackupArchive {
         val tokenizer = JSONTokener(text)
         val data = tokenizer.nextValue() as? JSONObject ?: error("Неподдерживаемый формат архива Морошки")
         require(tokenizer.nextClean() == '\u0000' && data.opt("format") == format &&
-            data.opt("version") in listOf(1,2)) { "Неподдерживаемый формат архива Морошки" }
+            data.opt("version") in listOf(1,2,3)) { "Неподдерживаемый формат архива Морошки" }
         val array = data.optJSONArray("notes") ?: error("В архиве нет списка заметок")
         require(array.length() <= maxNotes) { "В архиве не более 10 000 заметок" }
         val ids = mutableSetOf<String>()
@@ -93,7 +105,7 @@ object BackupArchive {
         }
         val refs=notes.flatMap{PhotoStore.refs(it.note.text)}.toSet()
         val images=linkedMapOf<String,ByteArray>()
-        val items=if(data.optInt("version")==2) data.getJSONArray("images") else JSONArray()
+        val items=if(data.optInt("version")>=2) data.optJSONArray("images") ?: JSONArray() else JSONArray()
         for(i in 0 until items.length()){
             val image=items.getJSONObject(i)
             val id=image.getString("id")
@@ -102,7 +114,16 @@ object BackupArchive {
             PhotoStore.verify(id,body);images[id]=body
         }
         require(images.keys==refs){"В архиве отсутствует изображение"}
-        return Bundle(notes,images)
+        val assetRefs=notes.flatMap{AttachmentStore.refs(it.note.text).map { ref -> ref.id }}.toSet()
+        val attachments=linkedMapOf<String,ByteArray>()
+        val assetItems=if(data.optInt("version")==3) data.optJSONArray("attachments") ?: JSONArray() else JSONArray()
+        for(i in 0 until assetItems.length()){
+            val item=assetItems.getJSONObject(i);val id=item.getString("id")
+            require(id in assetRefs && id !in attachments){"Лишнее или повторное вложение в архиве"}
+            val body=AttachmentStore.decode(item.getString("data"));AttachmentStore.verify(id,body);attachments[id]=body
+        }
+        require(attachments.keys==assetRefs){"В архиве отсутствует вложение"}
+        return Bundle(notes,images,attachments)
     }
 
     private fun conflictId(entry: Entry, attempt: Int): String {
