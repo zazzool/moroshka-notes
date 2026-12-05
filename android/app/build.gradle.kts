@@ -39,6 +39,7 @@ android {
 dependencies {
     implementation("com.github.mwiede:jsch:2.28.2")
     implementation("androidx.core:core:1.15.0")
+    implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
 }
 
 val prepareServer by tasks.registering(Sync::class) {
