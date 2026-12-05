@@ -10,7 +10,7 @@ import java.util.zip.ZipInputStream
 
 /** Bounded, add-only Markdown ZIP import. Never extracts archive paths to disk. */
 internal object MarkdownImport {
-    data class Result(val notes: List<Note>, val images: Map<String, ByteArray>, val unsupported: Int, val unresolved: Int)
+    data class Result(val notes: List<Note>, val images: Map<String, ByteArray>, val unsupported: Int, val unresolved: Int, val attachments: Map<String, ByteArray> = emptyMap())
     private const val maxTotal = 24 * 1024 * 1024
     private const val maxFile = 512 * 1024
     private const val maxEntries = 1024
@@ -41,6 +41,7 @@ internal object MarkdownImport {
         val keepFiles = linkedMapOf<String, Pair<String, org.json.JSONObject>>()
         val enexFiles = linkedMapOf<String, ByteArray>()
         val images = linkedMapOf<String, ByteArray>()
+        val assets = linkedMapOf<String, ByteArray>()
         val seen = mutableSetOf<String>()
         var total = 0; var entries = 0; var unsupported = 0
         ZipInputStream(input).use { zip ->
@@ -59,10 +60,8 @@ internal object MarkdownImport {
                     val count = zip.read(buffer); if (count < 0) break
                     total += count
                     require(total <= maxTotal) { "Распакованный архив слишком велик" }
-                    if (note || json || image || enex) {
-                        require(bytes.size() + count <= if (note || json) maxFile else if (enex) maxTotal else PhotoStore.maxBytes) { "Файл в архиве слишком велик" }
-                        bytes.write(buffer, 0, count)
-                    }
+                    require(bytes.size() + count <= if (note || json) maxFile else if (enex) maxTotal else AttachmentStore.maxBytes) { "Файл в архиве слишком велик" }
+                    bytes.write(buffer, 0, count)
                 }
                 if (note) {
                     val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
@@ -83,8 +82,8 @@ internal object MarkdownImport {
                     enexFiles[name] = bytes.toByteArray()
                 } else if (image) {
                     val content = bytes.toByteArray()
-                    if (runCatching { PhotoStore.verify(PhotoStore.hash(content), content) }.isSuccess) images[name] = content else unsupported++
-                } else unsupported++
+                    if (runCatching { PhotoStore.verify(PhotoStore.hash(content), content) }.isSuccess) images[name] = content else if (content.isNotEmpty()) assets[name] = content else unsupported++
+                } else if (bytes.size() > 0) assets[name] = bytes.toByteArray() else unsupported++
                 zip.closeEntry()
             }
         }
@@ -111,10 +110,18 @@ internal object MarkdownImport {
         }
         var unresolved = 0
         val importedImages = linkedMapOf<String, ByteArray>()
+        val importedAssets = linkedMapOf<String, ByteArray>()
         val usedPaths = mutableSetOf<String>()
         val notes = files.map { (name, original) ->
             val prose = MarkdownMetadata.proseLines(original).map { it.first }.toSet()
             val noteImages = linkedSetOf<String>()
+            val noteAssets = linkedMapOf<String, String>()
+            fun attach(path: String): Boolean {
+                val content = assets[path] ?: return false
+                val id = PhotoStore.hash(content)
+                importedAssets[id] = content; usedPaths.add(path); noteAssets[id] = path.substringAfterLast('/')
+                return true
+            }
             val linkSafe = original.split('\n').mapIndexed { index, line ->
                 if (index !in prose || '`' in line) line else {
                     val withWiki = wikiLink.replace(line) { match ->
@@ -132,7 +139,8 @@ internal object MarkdownImport {
                         val target = match.groupValues[2].ifBlank { match.groupValues[3].substringBefore('|') }
                         val sourcePath = resolve(name, target)
                         val content = sourcePath?.let { images[it] }
-                        if (content == null) { unresolved++; match.value }
+                        if (content == null && sourcePath != null && attach(sourcePath)) "Вложение: " + sourcePath.substringAfterLast('/')
+                        else if (content == null) { unresolved++; match.value }
                         else {
                             val id = PhotoStore.hash(content)
                             importedImages[id] = content; usedPaths.add(requireNotNull(sourcePath)); noteImages.add(id)
@@ -144,6 +152,8 @@ internal object MarkdownImport {
                     val target = match.groupValues[2]
                     if (target.startsWith("http:") || target.startsWith("https:") || target.startsWith("mailto:") || target.startsWith('#')) match.value
                     else {
+                        val assetPath = resolve(name, target)
+                        if (assetPath != null && attach(assetPath)) return@replace match.groupValues[1]
                         val found = if ('?' !in target) targetTitle(name, target) else null
                         if (found != null && '|' !in match.groupValues[1]) {
                             val fragment = if ('#' in target) "#" + target.substringAfter('#') else ""
@@ -158,7 +168,9 @@ internal object MarkdownImport {
             val title = finalTitles.getValue(name)
             val withTitle = if (MarkdownMetadata.title(linkSafe) != title) "# " + title + "\n\n" + linkSafe else linkSafe
             val source = Base64.encodeToString(name.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-            val text = PhotoStore.compose("<!-- moroshka-import-path-base64: $source -->\n\n" + withTitle, noteImages.toList())
+            val declarations = noteAssets.map { (id, filename) -> AttachmentStore.declaration(id, filename) }.joinToString("\n\n")
+            val body = "<!-- moroshka-import-path-base64: $source -->\n\n" + withTitle + if (declarations.isEmpty()) "" else "\n\n" + declarations
+            val text = PhotoStore.compose(body, noteImages.toList())
             val id = UUID.nameUUIDFromBytes(("moroshka-markdown-import-v1\n" + name + "\n" + original).toByteArray(Charsets.UTF_8)).toString()
             Note(id, text)
         }.toMutableList()
@@ -180,16 +192,21 @@ internal object MarkdownImport {
             }.distinct()
             if (names.isNotEmpty()) { lines.add(""); lines.add(names.joinToString(" ") { "#$it" }) }
             val noteImages = linkedSetOf<String>()
+            val noteAssets = linkedMapOf<String, String>()
             val attachments = obj.optJSONArray("attachments")
             if (attachments != null) for (i in 0 until attachments.length()) {
                 val target = attachments.optJSONObject(i)?.optString("filePath").orEmpty()
                 val sourcePath = resolve(name, target)
                 val content = sourcePath?.let { images[it] }
-                if (content == null) unresolved++ else {
+                if (content == null && sourcePath != null && assets[sourcePath] != null) {
+                    val data = assets.getValue(sourcePath); val id = PhotoStore.hash(data)
+                    importedAssets[id] = data; usedPaths.add(sourcePath); noteAssets[id] = sourcePath.substringAfterLast('/')
+                } else if (content == null) unresolved++ else {
                     val id = PhotoStore.hash(content)
                     importedImages[id] = content; usedPaths.add(requireNotNull(sourcePath)); noteImages.add(id)
                 }
             }
+            for ((id, filename) in noteAssets) { lines.add(""); lines.add(AttachmentStore.declaration(id, filename)) }
             val source = Base64.encodeToString(name.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
             val metadata = Base64.encodeToString(original.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
             val text = PhotoStore.compose("<!-- moroshka-import-path-base64: $source -->\n<!-- moroshka-keep-json-base64: $metadata -->\n\n" + lines.joinToString("\n"), noteImages.toList())
@@ -200,11 +217,13 @@ internal object MarkdownImport {
             val converted = EvernoteImport.parse(data.inputStream(), name)
             notes.addAll(converted.notes)
             importedImages.putAll(converted.images)
+            importedAssets.putAll(converted.attachments)
             unsupported += converted.unsupported
             unresolved += converted.unresolved
         }
         require(notes.size <= 10000) { "В архиве слишком много заметок" }
         unsupported += images.keys.count { it !in usedPaths }
-        return Result(notes, importedImages, unsupported, unresolved)
+        unsupported += assets.keys.count { it !in usedPaths }
+        return Result(notes, importedImages, unsupported, unresolved, importedAssets)
     }
 }

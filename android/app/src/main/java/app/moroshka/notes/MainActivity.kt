@@ -731,11 +731,11 @@ class MainActivity : Activity() {
                 parsed.onFailure { notice(it.message ?: "Не удалось прочитать архив") }.onSuccess { bundle ->
                     val warning = "Заметок: ${bundle.notes.size}. Пропущено других файлов: ${bundle.unsupported}. " +
                         "Не преобразовано относительных ссылок: ${bundle.unresolved}. Пути сохранены в исходниках заметок. " +
-                        "Импортируемых фотографий JPEG: ${bundle.images.size}. Остальные вложения, базы Notion и другие форматы пока не импортируются. Существующие заметки не перезаписываются."
+                        "Импортируемых фотографий JPEG: ${bundle.images.size}, других вложений: ${bundle.attachments.size}. Базы Notion и некоторые форматы пока не импортируются. Существующие заметки не перезаписываются."
                     AlertDialog.Builder(this).setTitle("Импорт архива").setMessage(warning)
                         .setNegativeButton("Отмена", null).setPositiveButton("Импортировать") { _, _ ->
                             archiveWork("Импорт заметок…") {
-                                val result = vault.restoreArchive(BackupArchive.encode(bundle.notes) { bundle.images[it] })
+                                val result = vault.restoreArchive(BackupArchive.encode(bundle.notes, { bundle.images[it] }, { bundle.attachments[it] }))
                                 "Добавлено: ${result.added}. Уже есть: ${result.skipped}. Конфликтных копий: ${result.conflicts}."
                             }
                         }.show()

@@ -448,19 +448,23 @@ class SmokeRunner : Instrumentation() {
         val imageBytes = java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
         bitmap.recycle()
         val keep = """{"title":"Keep","textContent":"Текст Keep","listContent":[{"text":"Проверить","isChecked":true}],"labels":[{"name":"важное"}],"attachments":[{"filePath":"photo.jpg"}]}"""
-        val archive = zip(mapOf("folder/one.md" to "# Один\n\n[Два](two.md) [Подпись](two.md) [[two|Псевдоним]]\n\n![Тест](photo.jpg)\n\n```\n[Два](two.md)\n```".toByteArray(), "folder/two.md" to "# Два\n\nТекст".toByteArray(), "folder/keep.json" to keep.toByteArray(), "folder/photo.jpg" to imageBytes, "folder/image.png" to "image".toByteArray()))
+        val archive = zip(mapOf("folder/one.md" to "# Один\n\n[Два](two.md) [Подпись](two.md) [[two|Псевдоним]]\n\n![Тест](photo.jpg)\n\n[Документ](file.pdf)\n\n```\n[Два](two.md)\n```".toByteArray(), "folder/two.md" to "# Два\n\nТекст".toByteArray(), "folder/keep.json" to keep.toByteArray(), "folder/photo.jpg" to imageBytes, "folder/image.png" to "image".toByteArray(), "folder/file.pdf" to "synthetic pdf".toByteArray()))
         val imported = MarkdownImport.parse(archive.inputStream())
         check(imported.notes.size == 3 && imported.unsupported == 1 && imported.unresolved == 0)
         check(imported.notes.single { it.title == "Один" }.links == listOf("Два", "Два", "Два"))
         check("[[Два|Подпись]]" in imported.notes.single { it.title == "Один" }.text)
         check("[[Два|Псевдоним]]" in imported.notes.single { it.title == "Один" }.text)
         check(imported.images.size == 1 && PhotoStore.refs(imported.notes.single { it.title == "Один" }.text).single() in imported.images)
+        val attachmentRef = AttachmentStore.refs(imported.notes.single { it.title == "Один" }.text).single()
+        check(attachmentRef.name == "file.pdf" && imported.attachments[attachmentRef.id]!!.contentEquals("synthetic pdf".toByteArray()))
+        val attachmentArchive = BackupArchive.encode(imported.notes, { imported.images[it] }, { imported.attachments[it] })
+        check(BackupArchive.decodeBundle(attachmentArchive).attachments[attachmentRef.id]!!.contentEquals("synthetic pdf".toByteArray()))
         val keepNote = imported.notes.single { it.title == "Keep" }
         check("- [x] Проверить" in keepNote.text && "#важное" in keepNote.text && PhotoStore.refs(keepNote.text).single() in imported.images)
         check("moroshka-keep-json-base64" !in NotePresentation.render(keepNote.text, Color.MAGENTA) { _, _ -> }.toString())
         check("```\n[Два](two.md)\n```" in imported.notes.single { it.title == "Один" }.text)
         check(MarkdownImport.parse(archive.inputStream()).notes == imported.notes)
-        check(BackupArchive.decode(BackupArchive.encode(imported.notes) { imported.images[it] }).map { it.note } == imported.notes)
+        check(BackupArchive.decode(BackupArchive.encode(imported.notes, { imported.images[it] }, { imported.attachments[it] })).map { it.note } == imported.notes)
         check(runCatching { MarkdownImport.parse(zip(mapOf("../bad.md" to "bad".toByteArray())).inputStream()) }.isFailure)
         val md5 = java.security.MessageDigest.getInstance("MD5").digest(imageBytes).joinToString("") { "%02x".format(it) }
         val enml = """<?xml version="1.0"?><!DOCTYPE en-note SYSTEM "http://xml.evernote.com/pub/enml2.dtd"><en-note><div><b>Пример</b></div><div><en-todo checked="true"/>Задача</div><en-media type="image/jpeg" hash="$md5"/></en-note>"""

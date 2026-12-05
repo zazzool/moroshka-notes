@@ -5,6 +5,7 @@ import { titleOf, linksOf, tagsOf, scan } from '/markdown.mjs'
 import { imageRefs, appendImage, stripImages, composeImages, feedContent, isCompleted, setCompleted } from '/media-format.mjs'
 import { getImage, saveImage, importPhoto, pullImages, pushImages } from '/media-store.mjs'
 import { getAttachment, saveAttachment, pullAttachments, pushAttachments } from '/attachment-store.mjs'
+import { attachmentRefs } from '/attachment-format.mjs'
 import { operations, defaults, modes, normalizeModes, localMetadata, localSummary, localRank } from '/processing.mjs'
 import { installOcr, ocrReady, recognizeLocal } from '/local-ocr.mjs'
 
@@ -146,6 +147,7 @@ function render() {
   }
   related()
   renderPhotos()
+  renderAttachments()
 }
 function newNote() {
   const n = create('# Новая заметка\n\n'); select(n.id); $('body').focus(); $('body').setSelectionRange(2,15)
@@ -649,6 +651,23 @@ function renderPhotos(){
     strip.append(button)
   }
 }
+function renderAttachments(){
+  const container=$('note-attachments'), refs=selected?attachmentRefs(notes.get(selected).text):[]
+  container.replaceChildren();container.hidden=!refs.length
+  for(const ref of refs){
+    const button=action('📎 '+ref.name,async()=>{
+      try{
+        let bytes=await getAttachment(ref.id)
+        if(!bytes&&token){await pullAttachments(attachmentDeclarationForRead(ref),api);bytes=await getAttachment(ref.id)}
+        if(!bytes)throw Error('Вложение пока не загружено. Синхронизируйте библиотеку.')
+        const url=URL.createObjectURL(new Blob([bytes],{type:'application/octet-stream'}))
+        const link=document.createElement('a');link.href=url;link.download=ref.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),60000)
+      }catch(error){report(error)}
+    })
+    container.append(button)
+  }
+}
+function attachmentDeclarationForRead(ref){return `[Вложение: ${ref.name}](moroshka-asset:${ref.id})`}
 function choosePhoto(target){
   if(photoBusy||busy){alertText('Обмен выполняется','Повторите действие после завершения текущего обмена.');return}
   try{persistEditor()}catch(e){report(e);return}

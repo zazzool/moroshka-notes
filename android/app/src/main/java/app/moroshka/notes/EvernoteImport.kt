@@ -21,7 +21,7 @@ import java.util.UUID
 internal object EvernoteImport {
     private const val maxBytes = 24 * 1024 * 1024
     private const val maxNotes = 1024
-    private const val maxResourceText = 4 * 1024 * 1024
+    private const val maxResourceText = 12 * 1024 * 1024
     private data class Resource(val mime: String, val filename: String, val data: ByteArray?)
     private data class Draft(val title: String, val enml: String, val tags: List<String>, val created: String, val updated: String, val resources: List<Resource>)
     private fun skip(parser: XmlPullParser) {
@@ -117,10 +117,10 @@ internal object EvernoteImport {
             } else skip(parser)
         }
         require(drafts.isNotEmpty()) { "В ENEX нет заметок" }
-        val images = linkedMapOf<String, ByteArray>(); var unsupported = 0
+        val images = linkedMapOf<String, ByteArray>(); val attachments = linkedMapOf<String, ByteArray>(); var unsupported = 0
         val notes = drafts.mapIndexed { index, item ->
             val title = item.title.replace(Regex("[\\r\\n\\p{Cntrl}]+"), " ").trim().take(160).ifBlank { "Заметка Evernote" }
-            val used = linkedSetOf<String>(); val media = Regex("(?i)<en-media\\b[^>]*\\bhash\\s*=\\s*['\"]([0-9a-f]{32})['\"][^>]*/?>")
+            val used = linkedSetOf<String>(); val usedAssets = linkedMapOf<String, String>(); val media = Regex("(?i)<en-media\\b[^>]*\\bhash\\s*=\\s*['\"]([0-9a-f]{32})['\"][^>]*/?>")
                 .findAll(item.enml).map { it.groupValues[1].lowercase() }.toSet()
             val resources = JSONArray(); val seenMedia = mutableSetOf<String>()
             for (resource in item.resources) {
@@ -130,7 +130,11 @@ internal object EvernoteImport {
                 val jpeg = data != null && md5 in media && resource.mime.equals("image/jpeg", true) &&
                     runCatching { PhotoStore.verify(PhotoStore.hash(data), data) }.isSuccess
                 val imageId = if (jpeg) PhotoStore.hash(requireNotNull(data)) else null
-                if (imageId != null) { images[imageId] = requireNotNull(data); used.add(imageId) } else unsupported++
+                if (imageId != null) { images[imageId] = requireNotNull(data); used.add(imageId) }
+                else if (data != null && data.isNotEmpty() && data.size <= AttachmentStore.maxBytes) {
+                    val assetId = PhotoStore.hash(data); attachments[assetId] = data
+                    usedAssets[assetId] = resource.filename.ifBlank { "evernote-" + (md5 ?: assetId.take(12)) }
+                } else unsupported++
                 resources.put(JSONObject().put("mime", resource.mime).put("filename", resource.filename).put("md5", md5 ?: "").put("image", imageId ?: ""))
             }
             unsupported += media.count { it !in seenMedia }
@@ -142,11 +146,12 @@ internal object EvernoteImport {
             val encoded = Base64.encodeToString(metadata.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
             val md = "<!-- moroshka-import-path-base64: $source -->\n<!-- moroshka-evernote-json-base64: $encoded -->\n\n# $title\n\n" + body +
                 if (tags.isEmpty()) "" else "\n\n" + tags.joinToString(" ") { "#$it" }
-            val text = PhotoStore.compose(md, used.toList())
+            val declarations = usedAssets.map { (id, filename) -> AttachmentStore.declaration(id, filename) }.joinToString("\n\n")
+            val text = PhotoStore.compose(md + if (declarations.isEmpty()) "" else "\n\n" + declarations, used.toList())
             require(text.toByteArray(Charsets.UTF_8).size <= 512 * 1024) { "Заметка Evernote после преобразования больше 512 КиБ" }
             val id = UUID.nameUUIDFromBytes(("moroshka-enex-import-v1\n" + sourceName + "\n" + index + "\n" + metadata).toByteArray(Charsets.UTF_8)).toString()
             Note(id, text)
         }
-        return MarkdownImport.Result(notes, images, unsupported, 0)
+        return MarkdownImport.Result(notes, images, unsupported, 0, attachments)
     }
 }
