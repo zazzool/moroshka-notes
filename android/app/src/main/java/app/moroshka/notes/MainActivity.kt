@@ -26,6 +26,8 @@ import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var vault: Vault
+    private val captureLocation by lazy { CaptureLocation(this) }
+    private lateinit var wallpaper: FrameLayout
     private lateinit var root: LinearLayout
     private val settings by lazy { getSharedPreferences("connection", MODE_PRIVATE) }
     private val worker = Executors.newSingleThreadExecutor()
@@ -70,7 +72,12 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = if (night) 0 else
             View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        setContentView(root)
+        wallpaper = homeWallpaper()
+        setContentView(FrameLayout(this).apply {
+            setBackgroundColor(design.background)
+            addView(wallpaper)
+            addView(root)
+        })
         exportId = state?.getString("export")
         photoTarget = state?.getString("photoTarget")
         val restore = state?.getString("note")
@@ -115,6 +122,7 @@ class MainActivity : Activity() {
         super.onSaveInstanceState(out); out.putString("note", current); out.putString("export", exportId); out.putString("page", page); out.putString("photoTarget",photoTarget)
     }
     override fun onDestroy() {
+        captureLocation.close()
         handler.removeCallbacks(autoSave)
         val context = applicationContext
         // If a manual exchange/archive is still running, release only after its queued work.
@@ -173,37 +181,43 @@ class MainActivity : Activity() {
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(height))
     }
-    private fun landscape(): Int {
-        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-        return when {
-            design.dark || hour in 0..5 || hour >= 22 -> R.drawable.landscape_night
-            hour in 6..10 -> R.drawable.landscape_dawn
-            hour in 17..21 -> R.drawable.landscape_sunset
-            else -> R.drawable.landscape_cloudberry
+    private val appearance by lazy { getSharedPreferences("appearance", MODE_PRIVATE) }
+    private lateinit var scenery: ImageView
+
+    private fun wallpaperResource(): Int {
+        val month = java.util.Calendar.getInstance().get(java.util.Calendar.MONTH)
+        return when (appearance.getInt("wallpaper", 0)) {
+            1 -> R.drawable.arctic_summer
+            2 -> R.drawable.arctic_winter
+            else -> if (month in java.util.Calendar.APRIL..java.util.Calendar.SEPTEMBER)
+                R.drawable.arctic_summer else R.drawable.arctic_winter
         }
     }
 
-    private fun hero(): FrameLayout = FrameLayout(this).apply {
-        tag = "homeHero"
-        val largeText = resources.configuration.fontScale >= 1.3f
-        background = design.panel(design.surface, 20)
-        clipToOutline = true
-        addView(ImageView(this@MainActivity).apply {
-            setImageResource(landscape())
+    private fun homeWallpaper() = FrameLayout(this).apply {
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        val height = dp(236)
+        scenery = ImageView(this@MainActivity).apply {
+            setImageResource(wallpaperResource())
             scaleType = ImageView.ScaleType.CENTER_CROP
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        addView(scenery, FrameLayout.LayoutParams(MATCH_PARENT, height))
         addView(View(this@MainActivity).apply {
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(0x00000000, 0xE021172D.toInt()))
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        addView(label("Мысли в знания, идеи в проекты", if (largeText) 16f else 18f).apply {
-            setTextColor(Color.WHITE)
-            setPadding(dp(16), dp(8), dp(16), dp(10))
-            setShadowLayer(dp(2).toFloat(), 0f, 1f, 0xFF211B29.toInt())
-        }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, android.view.Gravity.BOTTOM))
+                intArrayOf(0x55000000, design.background and 0x00FFFFFF, design.background))
+        }, FrameLayout.LayoutParams(MATCH_PARENT, height))
+    }
+
+    private fun headerButton(resource: Int, description: String, action: () -> Unit) = ImageButton(this).apply {
+        setImageResource(resource)
+        imageTintList = ColorStateList.valueOf(ink)
+        scaleType = ImageView.ScaleType.CENTER
+        contentDescription = description
+        background = design.panel(design.surface, 12)
+        foreground = design.feedback()
+        setPadding(0, 0, 0, 0)
+        setOnClickListener { safely(action) }
     }
     private fun safely(action: () -> Unit) {
         try { action() } catch (e: Exception) { notice(e.message ?: "Не удалось выполнить действие") }
@@ -225,23 +239,25 @@ class MainActivity : Activity() {
         editor = null
         editorImages = emptyList()
         root.removeAllViews()
+        wallpaper.visibility = if (page == "home") View.VISIBLE else View.GONE
+        root.setBackgroundColor(if (page == "home") Color.TRANSPARENT else design.background)
         val header = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
         val largeText = resources.configuration.fontScale >= 1.3f
         header.addView(label("Морошка", if (largeText) 18f else 24f).apply {
             setPadding(0, 0, 0, 0)
             maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
+            if (page == "home") {
+                setTextColor(Color.WHITE)
+                setShadowLayer(dp(3).toFloat(), 0f, 1f, Color.BLACK)
+            }
             contentDescription = "Морошка"
         },
             LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        header.addView(button("") { page = "search"; library() }.apply {
-            icon(R.drawable.icon_search)
-            contentDescription = "Поиск"; setPadding(0, 0, 0, 0)
-        }, LinearLayout.LayoutParams(dp(48), dp(48)))
-        header.addView(button("") { menu() }.apply {
-            icon(R.drawable.icon_more)
-            contentDescription = "Действия библиотеки"; setPadding(0, 0, 0, 0)
-        }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
+        header.addView(headerButton(R.drawable.icon_search, "Поиск") { page = "search"; library() },
+            LinearLayout.LayoutParams(dp(48), dp(48)))
+        header.addView(headerButton(R.drawable.icon_more, "Действия библиотеки") { menu() },
+            LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
         root.addView(header)
 
         val content = column()
@@ -310,14 +326,23 @@ class MainActivity : Activity() {
     private fun homeContent(content: LinearLayout) {
         val recent=vault.recent()
         if(recent.isEmpty()){
-            content.addView(label("Здесь появятся ваши заметки. Запишите мысль или сделайте фото ниже.",16f).apply{setTextColor(muted)})
+            content.addView(label("Здесь появятся ваши заметки. Запишите мысль или сделайте фото ниже.",16f).apply{
+                setTextColor(design.text)
+                background = design.panel(design.surface, 6)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            })
         }else{
             var previous=""
             val date=java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
             for(note in recent.take(feedLimit)){
                 val day=date.format(java.util.Date(vault.modifiedAt(note.id)))
                 if(day!=previous){
-                    content.addView(label(day,13f).apply{setTextColor(muted);setPadding(0,dp(12),0,dp(5))})
+                    content.addView(label(day,13f).apply{setTextColor(design.text)
+                        background = design.panel(design.surface, 6)
+                        setPadding(dp(8),dp(3),dp(8),dp(3))
+                    }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+                        topMargin = dp(8); bottomMargin = dp(4)
+                    })
                     previous=day
                 }
                 noteCard(content,note)
@@ -369,14 +394,24 @@ class MainActivity : Activity() {
 
     private fun saveCapture() {
         if (captureDraft.isBlank()) { notice("Напишите или продиктуйте мысль."); return }
+        captureLocation.capture { suffix -> safely { storeCapture(suffix) } }
+    }
+
+    private fun storeCapture(suffix: String) {
         val title = captureDraft.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
             ?.removePrefix("# ")?.take(80)?.trim().orEmpty().ifBlank { "Новая заметка" }
-        val text = "# $title\n\n$captureDraft"
+        val body = "# $title\n\n$captureDraft"
+        var text = body + suffix
         var draftID = drafts.getString("id", null) ?: java.util.UUID.randomUUID().toString().also {
             check(drafts.edit().putString("id", it).commit()) { "Не удалось сохранить черновик" }
         }
         val existing = vault.all().firstOrNull { it.id == draftID }
-        if (existing != null && existing.text != text) {
+        // A previous attempt may already have written the note before draft cleanup failed.
+        if (existing != null && (existing.text == body ||
+                (existing.text.startsWith(body + "\n\n") &&
+                    CaptureLocation.coordinateLine.matches(existing.text.removePrefix(body + "\n\n"))))) {
+            text = existing.text
+        } else if (existing != null) {
             draftID = java.util.UUID.randomUUID().toString()
             check(drafts.edit().putString("id", draftID).commit()) { "Не удалось сохранить черновик" }
         }
@@ -476,7 +511,7 @@ class MainActivity : Activity() {
 
     private fun noteCard(container: LinearLayout, note: Note) {
         val entry = column().apply {
-            background = design.panel(design.surface, 10, true)
+            background = design.panel(design.surface, 6, true)
             foreground = design.feedback()
             setPadding(dp(12), dp(10), dp(12), dp(10))
             minimumHeight = dp(48); isFocusable = true
@@ -514,8 +549,8 @@ class MainActivity : Activity() {
             })
             line.addView(words,LinearLayout.LayoutParams(0,WRAP_CONTENT,1f))
             if(images.isNotEmpty()){
-                val image=thumbnail(images.first(),88)
-                line.addView(image,LinearLayout.LayoutParams(dp(72),dp(72)).apply{marginStart=dp(10)})
+                val image=thumbnail(images.first(),56)
+                line.addView(image,LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(10)})
             }
             addView(line)
             contentDescription=listOf(body,note.title,context).distinct().joinToString(". ")
@@ -558,7 +593,7 @@ class MainActivity : Activity() {
         }
     }
     private fun menu() {
-        AlertDialog.Builder(this).setItems(arrayOf("Импорт .md", "Папка для сохранения", "Удалить заметки", "Подключить другое устройство", "Развернуть свой сервер", "Настроить сервер", "Сохранить архив библиотеки", "Восстановить из архива", "Корзина на устройстве", "Синхронизация")) { _, index ->
+        AlertDialog.Builder(this).setItems(arrayOf("Импорт .md", "Папка для сохранения", "Удалить заметки", "Подключить другое устройство", "Развернуть свой сервер", "Настроить сервер", "Сохранить архив библиотеки", "Восстановить из архива", "Корзина на устройстве", "Синхронизация", "Фон главного экрана")) { _, index ->
             if (index == 0) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), 1)
             else if (index == 1) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 4)
@@ -583,7 +618,14 @@ class MainActivity : Activity() {
                             .addCategory(Intent.CATEGORY_OPENABLE), 7)
                     }.show()
             } else if(index==8) safely { showTrash() }
-            else safely { syncSettings() }
+            else if (index == 9) safely { syncSettings() }
+            else AlertDialog.Builder(this).setTitle("Фон главного экрана")
+                .setSingleChoiceItems(arrayOf("По сезону", "Полярное лето", "Северное сияние"),
+                    appearance.getInt("wallpaper", 0)) { dialog, selected ->
+                    appearance.edit().putInt("wallpaper", selected).apply()
+                    scenery.setImageResource(wallpaperResource())
+                    dialog.dismiss()
+                }.show()
         }.show()
     }
 
@@ -660,13 +702,15 @@ class MainActivity : Activity() {
             }.show()
     }
     private fun edit(note: Note, selectTitle: Boolean = false) {
+        wallpaper.visibility = View.GONE
+        root.setBackgroundColor(design.background)
         flush(); current = note.id; editorImages=PhotoStore.refs(note.text); root.removeAllViews()
         val bar = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }; root.addView(bar)
         bar.addView(button("Заметки") { flush(); library() }.apply { icon(R.drawable.icon_back) },
             LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         bar.addView(button("Связи") { flush(); connections(vault.read(note.id)) }.apply { icon(R.drawable.icon_link) },
             LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
-        bar.addView(button("") {
+        bar.addView(headerButton(R.drawable.icon_more, "Действия заметки") {
             flush()
             AlertDialog.Builder(this).setItems(arrayOf("Изменить заголовок", "Теги", "Удалить связь", "Локальный граф", "Экспорт .md", "Поделиться текстом", "История на устройстве", "Предложения ИИ", "Смысловые связи", "Экспорт заметки с вложениями")) { _, index ->
                 safely {
@@ -694,7 +738,7 @@ class MainActivity : Activity() {
                     }
                 }
             }.show()
-        }.apply { icon(R.drawable.icon_more); contentDescription = "Действия заметки"; setPadding(0, 0, 0, 0) },
+        },
             LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
         val field = EditText(this).apply {
             gravity = android.view.Gravity.TOP
@@ -776,6 +820,11 @@ class MainActivity : Activity() {
     }
     private fun importPhoto(uri:android.net.Uri?,camera:Boolean) {
         val target=photoTarget
+        if (target == null) captureLocation.capture { suffix -> safely { storePhoto(uri, camera, target, suffix) } }
+        else storePhoto(uri, camera, target, "")
+    }
+
+    private fun storePhoto(uri: android.net.Uri?, camera: Boolean, target: String?, suffix: String) {
         photoTarget=null
         val draft=captureDraft
         flush()
@@ -788,7 +837,7 @@ class MainActivity : Activity() {
                     else vault.photos.importUri(requireNotNull(uri))
                 if(target==null){
                     val heading=draft.lineSequence().firstOrNull{it.isNotBlank()}?.trim()?.removePrefix("# ")?.take(80)?.trim().orEmpty().ifBlank{"Фотозаметка"}
-                    vault.create(PhotoStore.append("# "+heading+"\n\n"+draft,id))
+                    vault.create(PhotoStore.append("# "+heading+"\n\n"+draft+suffix,id))
                 }else{
                     val note=vault.read(target)
                     vault.save(note.copy(text=PhotoStore.append(note.text,id)))
@@ -1099,6 +1148,7 @@ class MainActivity : Activity() {
     }
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == CaptureLocation.REQUEST) captureLocation.permissionResult()
         if (requestCode == 7 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) locate()
     }
     private fun locate() {
@@ -1153,7 +1203,9 @@ class MainActivity : Activity() {
         val entries = mutableListOf<Pair<String, () -> Unit>>()
         for (name in note.links.distinct()) {
             val matches = all.filter { it.title.equals(name, true) }
-            if (matches.isEmpty()) entries.add("Создать · $name" to { edit(vault.create("# $name\n\n")) })
+            if (matches.isEmpty()) entries.add("Создать · $name" to {
+                captureLocation.capture { suffix -> safely { edit(vault.create("# $name\n\n" + suffix.trimStart())) } }
+            })
             for (target in matches) entries.add("→ " + target.title to { edit(target) })
         }
         for (source in all.filter { it.id != note.id && it.links.any { s -> s.equals(note.title, true) } }) {

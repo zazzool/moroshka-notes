@@ -80,6 +80,12 @@ runner='app.moroshka.notes.debug.test/app.moroshka.notes.SmokeRunner'
 for fixture in recoveryFixture backupFixture historyFixture incrementalFixture knowledgeFixture syncGateFixture photoFixture designFixture default; do
   echo "Running $fixture"
   adbc shell pm clear app.moroshka.notes.debug | grep -Fx Success
+  if [[ "$fixture" == designFixture ]]; then
+    # Exercise quick capture with permission granted and GPS unavailable.
+    adbc shell pm grant app.moroshka.notes.debug android.permission.ACCESS_COARSE_LOCATION
+    adbc shell pm grant app.moroshka.notes.debug android.permission.ACCESS_FINE_LOCATION
+    adbc shell cmd location set-location-enabled false
+  fi
   if [[ "$fixture" == default ]]; then
     args=()
   else

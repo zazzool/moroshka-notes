@@ -51,6 +51,7 @@ internal class PhotoStore(private val context: Context) {
         }
         fun preview(text:String):String {
             val body=MarkdownMetadata.proseLines(strip(text)).map{it.second.trim()}
+                .filterNot { CaptureLocation.coordinateLine.matches(it) }
                 .filter{it.isNotEmpty()&&!Regex("^#{1,6}(?:\\s|$)").containsMatchIn(it)&&
                     !Regex("^(?:#[\\p{L}\\p{N}_-]+\\s*)+$").matches(it)}
                 .joinToString(" ").replace(Regex("\\s+")," ").trim()

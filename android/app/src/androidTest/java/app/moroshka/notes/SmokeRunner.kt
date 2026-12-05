@@ -86,6 +86,25 @@ class SmokeRunner : Instrumentation() {
             runOnMainSync {
                 val root = activity.window.decorView
                 check(find(root) { it.tag == "homeHero" } == null)
+                for (description in listOf("Поиск", "Действия библиотеки")) {
+                    val icon = requireNotNull(find(root) { it is android.widget.ImageButton && it.contentDescription == description })
+                    check((icon as android.widget.ImageButton).scaleType == android.widget.ImageView.ScaleType.CENTER)
+                }
+                val fix = android.location.Location("gps").apply {
+                    latitude = 69.123456
+                    longitude = -30.654321
+                    accuracy = 8f
+                    elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos()
+                }
+                check(CaptureLocation.usable(fix))
+                val suffix = CaptureLocation.suffix(fix)
+                check(suffix.trim() == "Место записи: 69.123456, -30.654321")
+                check(PhotoStore.preview("# Север\n\nТундра" + suffix) == "Тундра")
+                fix.accuracy = 300f
+                check(!CaptureLocation.usable(fix))
+                fix.accuracy = 8f
+                fix.elapsedRealtimeNanos -= 40_000_000_000L
+                check(!CaptureLocation.usable(fix))
                 val capture=requireNotNull(find(root){it.tag=="bottomCapture"})
                 val pos=IntArray(2);capture.getLocationOnScreen(pos)
                 check(pos[1]>=root.height/2){"Capture must be in the lower half"}
