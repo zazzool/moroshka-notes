@@ -840,13 +840,7 @@ class MainActivity : Activity() {
                     "asset" -> {
                         val ref = AttachmentStore.refs(field.text.toString()).firstOrNull { it.id == value }
                         if (ref == null || vault.attachments.read(value) == null) notice("Вложение пока не загружено. Синхронизируйте библиотеку.")
-                        else {
-                            val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".camera", vault.attachments.file(value))
-                            val extension = ref.name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
-                            val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
-                            val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            startActivity(Intent.createChooser(intent, "Открыть вложение"))
-                        }
+                        else openAttachment(ref)
                     }
                     "url" -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(value)))
                 }
@@ -874,7 +868,10 @@ class MainActivity : Activity() {
         }
         resolveAddresses(field.text.toString())
         if (selectTitle) { field.requestFocus(); field.setSelection(field.text.length) }
-        if(editorImages.isNotEmpty())root.addView(photoStrip(note),LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT))
+        val attachedImages = AttachmentStore.refs(note.text).filter {
+            it.name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in setOf("png", "webp", "gif", "bmp", "jpeg", "jpg")
+        }.take(12)
+        if(editorImages.isNotEmpty() || attachedImages.isNotEmpty())root.addView(photoStrip(note, attachedImages),LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT))
         val tools = row()
         val toolScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1006,7 +1003,15 @@ class MainActivity : Activity() {
         }
         return view
     }
-    private fun photoStrip(note:Note):HorizontalScrollView {
+    private fun openAttachment(ref: AttachmentStore.Ref) {
+        if (vault.attachments.read(ref.id) == null) return notice("Вложение пока не загружено. Синхронизируйте библиотеку.")
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".camera", vault.attachments.file(ref.id))
+        val extension = ref.name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(intent, "Открыть вложение"))
+    }
+    private fun photoStrip(note:Note, attachments: List<AttachmentStore.Ref> = emptyList()):HorizontalScrollView {
         val items=row().apply{gravity=android.view.Gravity.CENTER_VERTICAL}
         for(id in editorImages){
             val view=thumbnail(id,76).apply{
@@ -1014,6 +1019,19 @@ class MainActivity : Activity() {
                 setOnClickListener{safely{showPhoto(id,note.id)}}
             }
             items.addView(view,LinearLayout.LayoutParams(dp(76),dp(76)).apply{marginEnd=dp(6)})
+        }
+        for (ref in attachments) {
+            val view = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = design.panel(design.tint, 8); clipToOutline = true
+                isFocusable = true; isClickable = true; contentDescription = "Открыть изображение " + ref.name
+                setOnClickListener { safely { openAttachment(ref) } }
+            }
+            photoWorker.execute {
+                val bitmap = runCatching { vault.attachments.thumbnail(ref.id, dp(152)) }.getOrNull()
+                runOnUiThread { if (!isDestroyed && view.isAttachedToWindow && bitmap != null) view.setImageBitmap(bitmap) else bitmap?.recycle() }
+            }
+            items.addView(view, LinearLayout.LayoutParams(dp(76), dp(76)).apply { marginEnd = dp(6) })
         }
         return HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false;addView(items)}
     }

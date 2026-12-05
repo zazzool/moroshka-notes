@@ -41,6 +41,18 @@ internal class AttachmentStore(context: Context) {
         val data = AtomicFile(file).openRead().use { PhotoStore.bounded(it, maxBytes) }
         verify(id, data); return data
     }
+    /** Decode a bounded thumbnail without modifying the original attachment. */
+    fun thumbnail(id: String, maxSide: Int): android.graphics.Bitmap? {
+        require(maxSide in 1..2048)
+        val data = read(id) ?: return null
+        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxSide * 2 && sample <= (1 shl 29)) sample *= 2
+        return android.graphics.BitmapFactory.decodeByteArray(data, 0, data.size,
+            android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+    }
     fun save(data: ByteArray, id: String = PhotoStore.hash(data)): String {
         verify(id, data)
         if (read(id) != null) return id
