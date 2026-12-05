@@ -2,7 +2,7 @@ import { encodeArchive, decodeArchiveBundle, planRestore, maxArchiveBytes } from
 import { pullSnapshot } from '/sync-pull.mjs'
 import { applyProposal, appendLink, categoryLabels } from '/knowledge.mjs'
 import { titleOf, linksOf, tagsOf, scan } from '/markdown.mjs'
-import { imageRefs, appendImage, stripImages, composeImages, feedContent } from '/media-format.mjs'
+import { imageRefs, appendImage, stripImages, composeImages, feedContent, isCompleted, setCompleted } from '/media-format.mjs'
 import { getImage, saveImage, importPhoto, pullImages, pushImages } from '/media-store.mjs'
 import { operations, defaults, modes, normalizeModes, localMetadata, localSummary, localRank } from '/processing.mjs'
 import { installOcr, ocrReady, recognizeLocal } from '/local-ocr.mjs'
@@ -88,6 +88,7 @@ function related() {
 function render() {
   $('capture').hidden = false
   $('recognize-photo').hidden = !selected || !imageRefs(notes.get(selected).text).length
+  if(selected) $('complete-note').textContent = isCompleted(notes.get(selected).text) ? 'Вернуть в работу' : 'Готово'
   if (selected) $('export').textContent = imageRefs(notes.get(selected).text).length ? 'Экспорт с фото' : 'Скачать .md'
   const list = $('items'); list.replaceChildren()
   const q = norm($('search').value)
@@ -104,6 +105,7 @@ function render() {
       if (n.id === selected) b.setAttribute('aria-current','true')
       const context=feedContent(n.text)
       const body=el('span','','note-body')
+      if(isCompleted(n.text)) { b.classList.add('note-completed'); b.setAttribute('aria-label','Выполнено: '+context.body) }
       body.append(el('span',context.body,'note-excerpt'))
       if(context.title!=='Без названия'&&context.title!==context.body&&!context.body.startsWith(context.title+' '))
         body.append(el('span',context.title,'note-heading'))
@@ -896,6 +898,15 @@ function start() {
   })
   $('search').oninput = render
   $('close').onclick = () => select(null)
+  $('complete-note').onclick = () => {
+    try {
+      persistEditor()
+      const note=notes.get(selected)
+      if(!note)return
+      const text=setCompleted(note.text,!isCompleted(note.text))
+      put({...note,text,dirty:true}); $('body').value=stripImages(text); render()
+    } catch(e) { report(e) }
+  }
   $('body').oninput = () => {
     dirtyEditor = true
     try { persistEditor(); render() } catch(e) { $('saved').textContent = e.message }

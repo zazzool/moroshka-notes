@@ -52,6 +52,7 @@ internal class PhotoStore(private val context: Context) {
         fun preview(text:String):String {
             val body=MarkdownMetadata.proseLines(strip(text)).map{it.second.trim()}
                 .filterNot { CaptureLocation.coordinateLine.matches(it) }
+                .filterNot { it.matches(Regex("^<!-- moroshka-import-path-base64: [A-Za-z0-9+/=]+ -->$")) }
                 .filter{it.isNotEmpty()&&!Regex("^#{1,6}(?:\\s|$)").containsMatchIn(it)&&
                     !Regex("^(?:#[\\p{L}\\p{N}_-]+\\s*)+$").matches(it)}
                 .joinToString(" ").replace(Regex("\\s+")," ").trim()

@@ -70,6 +70,24 @@ test('AI proposals are explicit, validated, revision pinned and never mutate Mar
   assert.equal(calls.length,before)
 })
 
+test('task and event suggestions require consent, cite source and preserve the note',async t=>{
+  const {api,add,calls,setOverride}=await fixture(t)
+  const n=await add('# План\n\nПозвонить врачу. Встреча в пятницу.')
+  const input={id:n.id,revision:n.revision}
+  assert.equal((await api('/api/ai/plans','POST',input)).status,400)
+  assert.equal(calls.length,0)
+  setOverride(()=>Response.json({choices:[{message:{content:JSON.stringify({items:[
+    {kind:'task',title:'Позвонить врачу',quote:'Позвонить врачу'},
+    {kind:'event',title:'Встреча',quote:'Встреча в пятницу'}]})}}]}))
+  const result=await (await api('/api/ai/plans','POST',{...input,consent:true})).json()
+  assert.equal(result.items.length,2)
+  assert.equal((await (await api('/api/notes')).json()).notes[0].text,n.text)
+  setOverride(()=>Response.json({choices:[{message:{content:JSON.stringify({items:[{kind:'event',title:'Выдумка',quote:'не было'}]})}}]}))
+  assert.equal((await api('/api/ai/plans','POST',{...input,consent:true})).status,502)
+  await add('# Изменено',n.id,n.revision)
+  assert.equal((await api('/api/ai/plans','POST',{...input,consent:true})).status,409)
+})
+
 test('semantic index requires consent, reuses exact revisions and hides stale/deleted vectors',async t=>{
   const {api,add,calls,dir}=await fixture(t)
   const a=await add('# Сон\nБессонница'),b=await add('# Спать\nсон'),c=await add('# Сад\nРастения')

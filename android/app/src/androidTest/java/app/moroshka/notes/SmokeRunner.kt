@@ -413,10 +413,71 @@ class SmokeRunner : Instrumentation() {
         return "Local-processing-and-Cyrillic-OCR-ok"
     }
 
+    private fun noteReadingFixture(): String {
+        val source = "# Просмотр " + java.util.UUID.randomUUID() + "\n\nТекст **жирный** [[Связь]] #тема\n\nМесто записи: 0.000000, 0.000000"
+        val marked = NoteState.setCompleted(source, true)
+        val location = "0.000000,0.000000"
+        val rendered = NotePresentation.render(source, Color.MAGENTA, mapOf(location to "Примерный адрес")) { _, _ -> }
+        check("📍 Примерный адрес" in rendered && location !in rendered)
+        val fallback = NotePresentation.render(source, Color.MAGENTA) { _, _ -> }
+        check("Открыть место на карте" in fallback)
+        check(NoteState.completed(marked) && NoteState.display(marked) == source)
+        check(NoteState.completed(MarkdownMetadata.add(marked, "другое")))
+        check(NoteState.setCompleted(marked, false) == source)
+        val withPhoto = PhotoStore.compose(source, listOf("a".repeat(64)))
+        check(NoteState.display(NoteState.setCompleted(withPhoto, true)) == withPhoto)
+        fun zip(entries: Map<String, String>): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(out).use { archive -> entries.forEach { (name, value) ->
+                archive.putNextEntry(java.util.zip.ZipEntry(name)); archive.write(value.toByteArray(Charsets.UTF_8)); archive.closeEntry()
+            } }
+            return out.toByteArray()
+        }
+        val archive = zip(mapOf("folder/one.md" to "# Один\n\n[Два](two.md)\n\n```\n[Два](two.md)\n```", "folder/two.md" to "# Два\n\nТекст", "folder/image.png" to "image"))
+        val imported = MarkdownImport.parse(archive.inputStream())
+        check(imported.notes.size == 2 && imported.unsupported == 1 && imported.unresolved == 0)
+        check(imported.notes.single { it.title == "Один" }.links == listOf("Два"))
+        check("```\n[Два](two.md)\n```" in imported.notes.single { it.title == "Один" }.text)
+        check(MarkdownImport.parse(archive.inputStream()).notes == imported.notes)
+        check(BackupArchive.decode(BackupArchive.encode(imported.notes)).map { it.note } == imported.notes)
+        check(runCatching { MarkdownImport.parse(zip(mapOf("../bad.md" to "bad")).inputStream()) }.isFailure)
+        val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
+            .setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, source)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        waitForIdleSync()
+        runCatching {
+            Thread.sleep(400)
+            val screenshot = uiAutomation.takeScreenshot()
+            targetContext.openFileOutput("note-reading-screenshot.png", 0).use { screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            screenshot.recycle()
+        }
+        runOnMainSync {
+            val root = activity.window.decorView
+            val reader = requireNotNull(find(root) { it.tag == "noteReader" }) as android.widget.TextView
+            check(reader.isShown && !requireNotNull(findEditor(root)).isShown)
+            check(!reader.text.toString().startsWith("# ") && "жирный" in reader.text)
+            val text = reader.text as android.text.Spanned
+            check(text.getSpans(0, text.length, android.text.style.ClickableSpan::class.java).size >= 3)
+            check((find(root) { it is Button && it.text.toString() == "Готово" } as Button).performClick())
+            check(find(activity.window.decorView) { it is Button && it.text.toString() == "Вернуть в работу" } != null)
+            check(requireNotNull(find(activity.window.decorView) { it.contentDescription == "Редактировать Markdown" }).performClick())
+            check(requireNotNull(findEditor(activity.window.decorView)).isShown)
+            activity.onBackPressed()
+            check(requireNotNull(find(activity.window.decorView) { it.tag == "noteReader" }).isShown)
+            activity.finish()
+        }
+        val vault = Vault(targetContext)
+        val note = vault.all().single { it.title == MarkdownMetadata.title(source) }
+        check(NoteState.completed(note.text) && NoteState.display(note.text) == source)
+        vault.remove(listOf(note.id))
+        return "Note-reading-and-completion-ok"
+    }
+
     override fun onStart() {
         val result = runCatching {
             if (args.containsKey("installFixture")) return@runCatching installFixture()
             if (args.containsKey("designFixture")) return@runCatching designFixture()
+            if (args.containsKey("noteReadingFixture")) return@runCatching noteReadingFixture()
             if (args.containsKey("backupFixture")) return@runCatching backupFixture()
             if (args.containsKey("historyFixture")) return@runCatching historyFixture()
             if (args.containsKey("syncGateFixture")) return@runCatching syncGateFixture()

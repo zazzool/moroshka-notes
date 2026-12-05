@@ -236,6 +236,7 @@ export function application(options, request = fetch) {
         }
         if (get && pathname === '/api/ai/status') return json(res,200,ai.status())
         if (req.method === 'POST' && pathname === '/api/ai/analyze') return json(res,200,await ai.analyze(await payload(req)))
+        if (req.method === 'POST' && pathname === '/api/ai/plans') return json(res,200,await ai.plans(await payload(req)))
         if (req.method === 'POST' && pathname === '/api/ai/index') return json(res,200,await ai.index(await payload(req)))
         if (req.method === 'POST' && pathname === '/api/ai/search') return json(res,200,await ai.search(await payload(req)))
         if (req.method === 'POST' && pathname === '/api/ai/related') return json(res,200,ai.related(await payload(req)))
