@@ -27,6 +27,9 @@ def backup_check(origin, browser):
     page = first.new_page()
     page.goto(origin)
     page.get_by_role("button", name="Создать заметку").click()
+    initial = page.get_by_label("Markdown").input_value()
+    assert initial.startswith("# ") and "Новая заметка" not in initial and initial.endswith("\n\n")
+    assert page.get_by_label("Markdown").evaluate("e => e.selectionStart === e.value.length && e.selectionEnd === e.value.length")
     original = "# Архив\n\n[[Лес]]\n- [ ] Задача"
     page.get_by_label("Markdown").fill(original)
     page.get_by_role("button", name="Закрыть редактор").click()

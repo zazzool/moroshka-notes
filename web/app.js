@@ -150,7 +150,13 @@ function render() {
   renderAttachments()
 }
 function newNote() {
-  const n = create('# Новая заметка\n\n'); select(n.id); $('body').focus(); $('body').setSelectionRange(2,15)
+  const now=new Date()
+  const date=new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long',year:'numeric'}).format(now).replace(/\s*г\.$/u,' года')
+  const hour=now.getHours(), part=hour<5?'ночь':hour<12?'утро':hour===12?'полдень':hour<18?'день':'вечер'
+  const time=String(hour).padStart(2,'0')+':'+String(now.getMinutes()).padStart(2,'0')
+  const n = create('# '+date+', '+part+' · '+time+'\n\n')
+  select(n.id); $('body').focus()
+  const end=$('body').value.length; $('body').setSelectionRange(end,end)
 }
 async function api(path, method='GET', data) {
   const res = await fetch(path,{ method, headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Moroshka-Capabilities':'assets-v1'},body: data ? JSON.stringify(data) : undefined,signal:AbortSignal.timeout(60000) })
