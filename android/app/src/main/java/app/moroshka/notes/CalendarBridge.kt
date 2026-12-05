@@ -145,11 +145,30 @@ internal class CalendarBridge(private val activity: Activity) {
             }, value.get(Calendar.HOUR_OF_DAY), value.get(Calendar.MINUTE), true).show()
         }, value.get(Calendar.YEAR), value.get(Calendar.MONTH), value.get(Calendar.DAY_OF_MONTH)).show()
     }
-    private fun insert(calendar: Choice, p: Pending, start: Long) {
+    private data class Insertion(val uri: android.net.Uri, val duplicate: Boolean, val remembered: Boolean)
+    private fun eventKey(calendar: Choice, p: Pending, start: Long): String = "event:" +
+        KnowledgeApi.revision("moroshka-calendar-v1\n" + calendar.id + "\n" + p.note.id + "\n" + p.title + "\n" + start)
+
+    /** Query the calendar, not just preferences: an event may have been deleted or edited. */
+    private fun existingEvent(calendar: Choice, p: Pending, start: Long): android.net.Uri? {
+        val id = prefs.getLong(eventKey(calendar, p, start), -1L)
+        if (id < 0) return null
+        val uri = android.content.ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id)
+        val columns = arrayOf(CalendarContract.Events.CALENDAR_ID, CalendarContract.Events.TITLE,
+            CalendarContract.Events.DTSTART, CalendarContract.Events.DELETED)
+        val cursor = requireNotNull(activity.contentResolver.query(uri, columns, null, null, null)) { "Не удалось проверить событие в календаре" }
+        return cursor.use {
+            if (it.moveToFirst() && it.getLong(0) == calendar.id && it.getString(1) == p.title &&
+                it.getLong(2) == start && it.getInt(3) == 0) uri else null
+        }
+    }
+    private fun insert(calendar: Choice, p: Pending, start: Long, allowDuplicate: Boolean = false) {
         if (inserting) return
         inserting = true
         Thread {
             val result = runCatching {
+                val previous = if (allowDuplicate) null else existingEvent(calendar, p, start)
+                if (previous != null) return@runCatching Insertion(previous, true, true)
                 val values = ContentValues().apply {
                     put(CalendarContract.Events.CALENDAR_ID, calendar.id)
                     put(CalendarContract.Events.TITLE, p.title)
@@ -159,12 +178,28 @@ internal class CalendarBridge(private val activity: Activity) {
                     put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
                     p.location?.let { put(CalendarContract.Events.EVENT_LOCATION, it) }
                 }
-                requireNotNull(activity.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)) { "Календарь не сохранил событие" }
+                val uri = requireNotNull(activity.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)) { "Календарь не сохранил событие" }
+                val id = runCatching { android.content.ContentUris.parseId(uri) }.getOrNull()
+                val remembered = id != null && id >= 0 && prefs.edit().putLong(eventKey(calendar, p, start), id).commit()
+                Insertion(uri, false, remembered)
             }
             activity.runOnUiThread {
                 inserting = false; pending = null
-                if (!activity.isFinishing && !activity.isDestroyed) result.onSuccess {
-                    android.widget.Toast.makeText(activity, "Сохранено в календарь на устройстве на 1 час; синхронизация зависит от сервиса", android.widget.Toast.LENGTH_LONG).show()
+                if (!activity.isFinishing && !activity.isDestroyed) result.onSuccess { outcome ->
+                    if (outcome.duplicate) {
+                        AlertDialog.Builder(activity).setTitle("Событие уже создано")
+                            .setMessage("Эта заметка уже добавлена в выбранный календарь на то же время.")
+                            .setNegativeButton("Закрыть", null)
+                            .setNeutralButton("Добавить ещё") { _, _ -> insert(calendar, p, start, true) }
+                            .setPositiveButton("Открыть") { _, _ ->
+                                try { activity.startActivity(Intent(Intent.ACTION_VIEW).setData(outcome.uri)) }
+                                catch (_: android.content.ActivityNotFoundException) { show("Не найдено приложение для просмотра события") }
+                            }.show()
+                    } else {
+                        val message = if (outcome.remembered) "Сохранено в календарь на устройстве на 1 час; синхронизация зависит от сервиса"
+                            else "Событие сохранено, но повторное нажатие может создать копию"
+                        android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show()
+                    }
                 }.onFailure { show(it.message ?: "Не удалось сохранить событие") }
             }
         }.start()

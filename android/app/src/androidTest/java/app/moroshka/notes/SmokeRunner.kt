@@ -605,7 +605,8 @@ class SmokeRunner : Instrumentation() {
             .setAction(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         waitForIdleSync()
         try {
-            runOnMainSync { CalendarBridge(activity).add(note) }
+            val bridge = CalendarBridge(activity)
+            runOnMainSync { bridge.add(note) }
             val deadline = android.os.SystemClock.elapsedRealtime() + 15000
             var found = false
             while (android.os.SystemClock.elapsedRealtime() < deadline && !found) {
@@ -622,6 +623,23 @@ class SmokeRunner : Instrumentation() {
                 if (!found) Thread.sleep(100)
             }
             check(found) { "Событие не появилось в календаре" }
+            // Wait for the first insert callback, then repeat the exact request.
+            waitForIdleSync()
+            val duplicateDeadline = android.os.SystemClock.elapsedRealtime() + 15000
+            var dialogSeen = false
+            while (android.os.SystemClock.elapsedRealtime() < duplicateDeadline && !dialogSeen) {
+                runOnMainSync { bridge.add(note) }
+                Thread.sleep(250)
+                val root = uiAutomation.rootInActiveWindow
+                dialogSeen = root?.findAccessibilityNodeInfosByText("Событие уже создано")?.isNotEmpty() == true
+                root?.recycle()
+                if (!dialogSeen) Thread.sleep(100)
+            }
+            check(dialogSeen) { "Повторное добавление не показало существующее событие" }
+            resolver.query(android.provider.CalendarContract.Events.CONTENT_URI,
+                arrayOf(android.provider.CalendarContract.Events._ID),
+                "${android.provider.CalendarContract.Events.CALENDAR_ID}=? AND ${android.provider.CalendarContract.Events.TITLE}=?",
+                arrayOf(calendarId.toString(), title), null)?.use { check(it.count == 1) }
         } finally {
             runOnMainSync { activity.finish() }
             resolver.delete(uri, "${android.provider.CalendarContract.Calendars._ID}=?", arrayOf(calendarId.toString()))
