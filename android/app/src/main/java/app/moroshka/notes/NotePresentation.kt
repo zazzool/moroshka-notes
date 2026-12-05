@@ -32,6 +32,7 @@ internal object NotePresentation {
     private val heading = Regex("^ {0,3}(#{1,6})[ \\t]+(.+?)\\s*$")
     private val coordinates = Regex("Место записи: (-?\\d{1,2}\\.\\d{6}), (-?\\d{1,3}\\.\\d{6})")
     private val importPath = Regex("^<!-- moroshka-import-path-base64: [A-Za-z0-9+/=]+ -->$")
+    private val keepMetadata = Regex("^<!-- moroshka-keep-json-base64: [A-Za-z0-9+/=]+ -->$")
     fun locations(markdown: String): List<String> = MarkdownMetadata.proseLines(markdown).mapNotNull { (_, line) ->
         coordinates.matchEntire(line.trim())?.let { it.groupValues[1] + "," + it.groupValues[2] }
     }.distinct()
@@ -47,7 +48,7 @@ internal object NotePresentation {
         }
         val lines = NoteState.display(PhotoStore.strip(markdown)).split('\n')
         for ((index, raw) in lines.withIndex()) {
-            if (index == 0 && raw.matches(importPath)) continue
+            if ((index == 0 && raw.matches(importPath)) || (index == 1 && raw.matches(keepMetadata))) continue
             val trimmed = raw.trimStart()
             val open = Regex("^(`{3,}|~{3,})").find(trimmed)?.value
             if (open != null) {
@@ -71,7 +72,7 @@ internal object NotePresentation {
                 for (match in inline.findAll(body)) {
                     out.append(body.substring(cursor, match.range.first))
                     when {
-                        match.groupValues[1].isNotEmpty() -> link(match.groupValues[1].substringAfter('|', match.groupValues[1]), "note", match.groupValues[1].substringBefore('|').trim())
+                        match.groupValues[1].isNotEmpty() -> link(match.groupValues[1].substringAfter('|', match.groupValues[1]), "note", match.groupValues[1].substringBefore('|').substringBefore('#').trim())
                         match.groupValues[2].isNotEmpty() -> link(match.groupValues[2], "url", match.groupValues[3])
                         match.groupValues[4].isNotEmpty() -> link("#" + match.groupValues[4], "tag", match.groupValues[4])
                         match.groupValues[5].isNotEmpty() -> { val b=out.length; out.append(match.groupValues[5]); out.setSpan(StyleSpan(Typeface.BOLD), b, out.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) }

@@ -610,7 +610,7 @@ class MainActivity : Activity() {
         }
     }
     private fun menu() {
-        AlertDialog.Builder(this).setItems(arrayOf("Импорт .md", "Папка для сохранения", "Удалить заметки", "Подключить другое устройство", "Развернуть свой сервер", "Настроить сервер", "Сохранить архив библиотеки", "Восстановить из архива", "Корзина на устройстве", "Синхронизация", "Фон главного экрана", "Обработка заметок и OpenRouter", "Импорт ZIP с Markdown")) { _, index ->
+        AlertDialog.Builder(this).setItems(arrayOf("Импорт .md", "Папка для сохранения", "Удалить заметки", "Подключить другое устройство", "Развернуть свой сервер", "Настроить сервер", "Сохранить архив библиотеки", "Восстановить из архива", "Корзина на устройстве", "Синхронизация", "Фон главного экрана", "Обработка заметок и OpenRouter", "Импорт ZIP · Markdown / Google Keep")) { _, index ->
             if (index == 0) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), 1)
             else if (index == 1) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 4)
@@ -720,11 +720,11 @@ class MainActivity : Activity() {
                 parsed.onFailure { notice(it.message ?: "Не удалось прочитать архив") }.onSuccess { bundle ->
                     val warning = "Заметок: ${bundle.notes.size}. Пропущено других файлов: ${bundle.unsupported}. " +
                         "Не преобразовано относительных ссылок: ${bundle.unresolved}. Пути сохранены в исходниках заметок. " +
-                        "Вложения, базы Notion и другие форматы пока не импортируются. Существующие заметки не перезаписываются."
-                    AlertDialog.Builder(this).setTitle("Импорт Markdown").setMessage(warning)
+                        "Импортируемых фотографий JPEG: ${bundle.images.size}. Остальные вложения, базы Notion и другие форматы пока не импортируются. Существующие заметки не перезаписываются."
+                    AlertDialog.Builder(this).setTitle("Импорт архива").setMessage(warning)
                         .setNegativeButton("Отмена", null).setPositiveButton("Импортировать") { _, _ ->
                             archiveWork("Импорт заметок…") {
-                                val result = vault.restoreArchive(BackupArchive.encode(bundle.notes))
+                                val result = vault.restoreArchive(BackupArchive.encode(bundle.notes) { bundle.images[it] })
                                 "Добавлено: ${result.added}. Уже есть: ${result.skipped}. Конфликтных копий: ${result.conflicts}."
                             }
                         }.show()

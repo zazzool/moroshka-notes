@@ -416,6 +416,8 @@ class SmokeRunner : Instrumentation() {
     private fun noteReadingFixture(): String {
         val source = "# Просмотр " + java.util.UUID.randomUUID() + "\n\nТекст **жирный** [[Связь]] #тема\n\nМесто записи: 0.000000, 0.000000"
         val marked = NoteState.setCompleted(source, true)
+        check(MarkdownMetadata.links("[[Цель|подпись]] [[Другая#Раздел|ещё]]") == listOf("Цель", "Другая"))
+        check(MarkdownMetadata.removeLink("[[Цель|подпись]]", "Цель") == "подпись")
         check(CalendarBridge.explicitTimes("Встреча 2026-03-08 12:00").size == 1)
         check(CalendarBridge.explicitTimes("Встреча 2026-02-31 12:00").isEmpty())
         check(CalendarBridge.explicitTimes("Встреча 2026-03-08T12:00Z").single() == java.time.Instant.parse("2026-03-08T12:00:00Z").toEpochMilli())
@@ -432,21 +434,31 @@ class SmokeRunner : Instrumentation() {
         check(NoteState.setCompleted(marked, false) == source)
         val withPhoto = PhotoStore.compose(source, listOf("a".repeat(64)))
         check(NoteState.display(NoteState.setCompleted(withPhoto, true)) == withPhoto)
-        fun zip(entries: Map<String, String>): ByteArray {
+        fun zip(entries: Map<String, ByteArray>): ByteArray {
             val out = java.io.ByteArrayOutputStream()
             java.util.zip.ZipOutputStream(out).use { archive -> entries.forEach { (name, value) ->
-                archive.putNextEntry(java.util.zip.ZipEntry(name)); archive.write(value.toByteArray(Charsets.UTF_8)); archive.closeEntry()
+                archive.putNextEntry(java.util.zip.ZipEntry(name)); archive.write(value); archive.closeEntry()
             } }
             return out.toByteArray()
         }
-        val archive = zip(mapOf("folder/one.md" to "# Один\n\n[Два](two.md)\n\n```\n[Два](two.md)\n```", "folder/two.md" to "# Два\n\nТекст", "folder/image.png" to "image"))
+        val bitmap = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        val imageBytes = java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        bitmap.recycle()
+        val keep = """{"title":"Keep","textContent":"Текст Keep","listContent":[{"text":"Проверить","isChecked":true}],"labels":[{"name":"важное"}],"attachments":[{"filePath":"photo.jpg"}]}"""
+        val archive = zip(mapOf("folder/one.md" to "# Один\n\n[Два](two.md) [Подпись](two.md) [[two|Псевдоним]]\n\n![Тест](photo.jpg)\n\n```\n[Два](two.md)\n```".toByteArray(), "folder/two.md" to "# Два\n\nТекст".toByteArray(), "folder/keep.json" to keep.toByteArray(), "folder/photo.jpg" to imageBytes, "folder/image.png" to "image".toByteArray()))
         val imported = MarkdownImport.parse(archive.inputStream())
-        check(imported.notes.size == 2 && imported.unsupported == 1 && imported.unresolved == 0)
-        check(imported.notes.single { it.title == "Один" }.links == listOf("Два"))
+        check(imported.notes.size == 3 && imported.unsupported == 1 && imported.unresolved == 0)
+        check(imported.notes.single { it.title == "Один" }.links == listOf("Два", "Два", "Два"))
+        check("[[Два|Подпись]]" in imported.notes.single { it.title == "Один" }.text)
+        check("[[Два|Псевдоним]]" in imported.notes.single { it.title == "Один" }.text)
+        check(imported.images.size == 1 && PhotoStore.refs(imported.notes.single { it.title == "Один" }.text).single() in imported.images)
+        val keepNote = imported.notes.single { it.title == "Keep" }
+        check("- [x] Проверить" in keepNote.text && "#важное" in keepNote.text && PhotoStore.refs(keepNote.text).single() in imported.images)
+        check("moroshka-keep-json-base64" !in NotePresentation.render(keepNote.text, Color.MAGENTA) { _, _ -> }.toString())
         check("```\n[Два](two.md)\n```" in imported.notes.single { it.title == "Один" }.text)
         check(MarkdownImport.parse(archive.inputStream()).notes == imported.notes)
-        check(BackupArchive.decode(BackupArchive.encode(imported.notes)).map { it.note } == imported.notes)
-        check(runCatching { MarkdownImport.parse(zip(mapOf("../bad.md" to "bad")).inputStream()) }.isFailure)
+        check(BackupArchive.decode(BackupArchive.encode(imported.notes) { imported.images[it] }).map { it.note } == imported.notes)
+        check(runCatching { MarkdownImport.parse(zip(mapOf("../bad.md" to "bad".toByteArray())).inputStream()) }.isFailure)
         val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
             .setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, source)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

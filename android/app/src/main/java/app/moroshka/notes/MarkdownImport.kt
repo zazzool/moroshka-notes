@@ -10,11 +10,13 @@ import java.util.zip.ZipInputStream
 
 /** Bounded, add-only Markdown ZIP import. Never extracts archive paths to disk. */
 internal object MarkdownImport {
-    data class Result(val notes: List<Note>, val unsupported: Int, val unresolved: Int)
+    data class Result(val notes: List<Note>, val images: Map<String, ByteArray>, val unsupported: Int, val unresolved: Int)
     private const val maxTotal = 24 * 1024 * 1024
     private const val maxFile = 512 * 1024
     private const val maxEntries = 1024
     private val internalLink = Regex("(?<!!)\\[([^]\\n]+)]\\(([^)\\n]+)\\)")
+    private val imageLink = Regex("!\\[([^]\\n]*)]\\(([^)\\n]+)\\)|!\\[\\[([^]\\n]+)]]")
+    private val wikiLink = Regex("(?<![!\\\\])\\[\\[([^]\\n]+)]]")
     private fun path(name: String): String {
         require(name.isNotEmpty() && !name.startsWith('/') && !name.contains('\\') && name.none { it.code < 32 }) { "Некорректный путь в архиве" }
         val parts = name.split('/')
@@ -22,7 +24,9 @@ internal object MarkdownImport {
         return parts.joinToString("/")
     }
     private fun resolve(base: String, relative: String): String? {
-        val decoded = try { java.net.URI(relative).path ?: return null } catch (_: Exception) { return null }
+        val parsed = try { android.net.Uri.parse(relative) } catch (_: Exception) { return null }
+        if (parsed.scheme != null || parsed.authority != null || parsed.query != null || parsed.fragment != null) return null
+        val decoded = parsed.path ?: return null
         if (decoded.startsWith('/') || decoded.contains('\\')) return null
         val result = base.substringBeforeLast('/', "").split('/').filter { it.isNotEmpty() }.toMutableList()
         for (part in decoded.split('/')) when (part) {
@@ -34,6 +38,9 @@ internal object MarkdownImport {
     }
     fun parse(input: InputStream): Result {
         val files = linkedMapOf<String, String>()
+        val keepFiles = linkedMapOf<String, Pair<String, org.json.JSONObject>>()
+        val images = linkedMapOf<String, ByteArray>()
+        val seen = mutableSetOf<String>()
         var total = 0; var entries = 0; var unsupported = 0
         ZipInputStream(input).use { zip ->
             while (true) {
@@ -41,26 +48,43 @@ internal object MarkdownImport {
                 require(++entries <= maxEntries) { "В архиве слишком много файлов" }
                 if (entry.isDirectory) { zip.closeEntry(); continue }
                 val name = path(entry.name)
-                val supported = name.endsWith(".md", true) || name.endsWith(".markdown", true) || name.endsWith(".txt", true)
+                require(seen.add(name)) { "В архиве повторяется путь файла" }
+                val note = name.endsWith(".md", true) || name.endsWith(".markdown", true) || name.endsWith(".txt", true)
+                val json = name.endsWith(".json", true)
+                val image = name.endsWith(".jpg", true) || name.endsWith(".jpeg", true)
                 val bytes = ByteArrayOutputStream(); val buffer = ByteArray(8192)
                 while (true) {
                     val count = zip.read(buffer); if (count < 0) break
                     total += count
                     require(total <= maxTotal) { "Распакованный архив слишком велик" }
-                    if (supported) {
-                        require(bytes.size() + count <= maxFile) { "Заметка в архиве больше 512 КиБ" }
+                    if (note || json || image) {
+                        require(bytes.size() + count <= if (note || json) maxFile else PhotoStore.maxBytes) { "Файл в архиве слишком велик" }
                         bytes.write(buffer, 0, count)
                     }
                 }
-                if (supported) {
+                if (note) {
                     val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
                         .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
-                    require(files.put(name, text) == null) { "В архиве повторяется путь заметки" }
+                    files[name] = text
+                } else if (json) {
+                    val text = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
+                    val obj = runCatching {
+                        val parser = org.json.JSONTokener(text)
+                        val value = parser.nextValue() as? org.json.JSONObject
+                        if (parser.nextClean() != '\u0000') null else value
+                    }.getOrNull()
+                    if (obj != null && obj.opt("title") is String && (obj.opt("textContent") is String || obj.opt("listContent") is org.json.JSONArray) && !obj.optBoolean("isTrashed"))
+                        keepFiles[name] = text to obj
+                    else unsupported++
+                } else if (image) {
+                    val content = bytes.toByteArray()
+                    if (runCatching { PhotoStore.verify(PhotoStore.hash(content), content) }.isSuccess) images[name] = content else unsupported++
                 } else unsupported++
                 zip.closeEntry()
             }
         }
-        require(files.isNotEmpty()) { "В архиве не найдены Markdown или текстовые заметки" }
+        require(files.isNotEmpty() || keepFiles.isNotEmpty()) { "В архиве не найдены Markdown, текстовые заметки или заметки Google Keep" }
         val titles = files.mapValues { (name, text) ->
             val title = MarkdownMetadata.title(text)
             if (title == "Без названия") name.substringAfterLast('/').substringBeforeLast('.') else title
@@ -68,27 +92,107 @@ internal object MarkdownImport {
         val counts = titles.values.groupingBy { it.lowercase() }.eachCount()
         val finalTitles = titles.mapValues { (name, title) -> if (counts.getValue(title.lowercase()) == 1) title else name.substringBeforeLast('.') }
         val finalCounts = finalTitles.values.groupingBy { it.lowercase() }.eachCount()
+        val paths = files.keys.groupBy { it.lowercase(java.util.Locale.ROOT) }
+        val basenames = files.keys.groupBy { it.substringAfterLast('/').substringBeforeLast('.').lowercase(java.util.Locale.ROOT) }
+        fun targetTitle(base: String, target: String): String? {
+            val name = target.substringBefore('#')
+            if (name.isBlank()) return null
+            val relative = resolve(base, name) ?: return null
+            val candidates = listOf(relative, "$relative.md", "$relative.markdown", "$relative.txt")
+                .flatMap { paths[it.lowercase(java.util.Locale.ROOT)].orEmpty() }.distinct()
+            val found = if (candidates.size == 1) candidates.single() else if (candidates.isEmpty() && '/' !in name)
+                basenames[name.lowercase(java.util.Locale.ROOT)]?.singleOrNull() else null
+            val title = found?.let { finalTitles[it] } ?: return null
+            return title.takeIf { finalCounts[it.lowercase()] == 1 && ']' !in it && '|' !in it }
+        }
         var unresolved = 0
+        val importedImages = linkedMapOf<String, ByteArray>()
+        val usedPaths = mutableSetOf<String>()
         val notes = files.map { (name, original) ->
             val prose = MarkdownMetadata.proseLines(original).map { it.first }.toSet()
+            val noteImages = linkedSetOf<String>()
             val linkSafe = original.split('\n').mapIndexed { index, line ->
-                if (index !in prose || '`' in line) line else internalLink.replace(line) { match ->
+                if (index !in prose || '`' in line) line else {
+                    val withWiki = wikiLink.replace(line) { match ->
+                        val raw = match.groupValues[1]
+                        val target = raw.substringBefore('|')
+                        val found = targetTitle(name, target)
+                        if (found == null) { unresolved++; match.value }
+                        else {
+                            val fragment = if ('#' in target) "#" + target.substringAfter('#') else ""
+                            val alias = if ('|' in raw) "|" + raw.substringAfter('|') else if (target.substringBefore('#') != found) "|" + target.substringBefore('#') else ""
+                            "[[" + found + fragment + alias + "]]"
+                        }
+                    }
+                    val withImages = imageLink.replace(withWiki) { match ->
+                        val target = match.groupValues[2].ifBlank { match.groupValues[3].substringBefore('|') }
+                        val sourcePath = resolve(name, target)
+                        val content = sourcePath?.let { images[it] }
+                        if (content == null) { unresolved++; match.value }
+                        else {
+                            val id = PhotoStore.hash(content)
+                            importedImages[id] = content; usedPaths.add(requireNotNull(sourcePath)); noteImages.add(id)
+                            val caption = match.groupValues[1].ifBlank { match.groupValues[3].substringAfter('|', "") }.trim()
+                            if (caption.isBlank()) "Фотография" else "Фотография: " + caption
+                        }
+                    }
+                    internalLink.replace(withImages) { match ->
                     val target = match.groupValues[2]
                     if (target.startsWith("http:") || target.startsWith("https:") || target.startsWith("mailto:") || target.startsWith('#')) match.value
                     else {
-                        val found = resolve(name, target)?.let { finalTitles[it] }
-                        if ('#' !in target && '?' !in target && found != null && match.groupValues[1] == found && finalCounts[found.lowercase()] == 1 && ']' !in found && '|' !in found) "[[" + found + "]]"
+                        val found = if ('?' !in target) targetTitle(name, target) else null
+                        if (found != null && '|' !in match.groupValues[1]) {
+                            val fragment = if ('#' in target) "#" + target.substringAfter('#') else ""
+                            val alias = if (match.groupValues[1] == found) "" else "|" + match.groupValues[1]
+                            "[[" + found + fragment + alias + "]]"
+                        }
                         else { unresolved++; match.value }
+                    }
                     }
                 }
             }.joinToString("\n")
             val title = finalTitles.getValue(name)
             val withTitle = if (MarkdownMetadata.title(linkSafe) != title) "# " + title + "\n\n" + linkSafe else linkSafe
             val source = Base64.encodeToString(name.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
-            val text = "<!-- moroshka-import-path-base64: $source -->\n\n" + withTitle
+            val text = PhotoStore.compose("<!-- moroshka-import-path-base64: $source -->\n\n" + withTitle, noteImages.toList())
             val id = UUID.nameUUIDFromBytes(("moroshka-markdown-import-v1\n" + name + "\n" + original).toByteArray(Charsets.UTF_8)).toString()
             Note(id, text)
+        }.toMutableList()
+        for ((name, pair) in keepFiles) {
+            val (original, obj) = pair
+            val title = obj.optString("title").replace(Regex("[\\r\\n\\p{Cntrl}]+"), " ").trim().take(160)
+                .ifBlank { name.substringAfterLast('/').substringBeforeLast('.') }
+            val lines = mutableListOf("# $title", "")
+            obj.optString("textContent").takeIf { it.isNotBlank() }?.let { lines.add(it); lines.add("") }
+            val list = obj.optJSONArray("listContent")
+            if (list != null) for (i in 0 until list.length()) {
+                val item = list.optJSONObject(i) ?: continue
+                val value = item.optString("text").replace('\n', ' ').replace('\r', ' ')
+                lines.add((if (item.optBoolean("isChecked")) "- [x] " else "- [ ] ") + value)
+            }
+            val labels = obj.optJSONArray("labels")
+            val names = if (labels == null) emptyList() else (0 until labels.length()).mapNotNull { i ->
+                labels.optJSONObject(i)?.optString("name")?.takeIf { it.matches(Regex("[\\p{L}\\p{N}_][\\p{L}\\p{N}_-]{0,39}")) }
+            }.distinct()
+            if (names.isNotEmpty()) { lines.add(""); lines.add(names.joinToString(" ") { "#$it" }) }
+            val noteImages = linkedSetOf<String>()
+            val attachments = obj.optJSONArray("attachments")
+            if (attachments != null) for (i in 0 until attachments.length()) {
+                val target = attachments.optJSONObject(i)?.optString("filePath").orEmpty()
+                val sourcePath = resolve(name, target)
+                val content = sourcePath?.let { images[it] }
+                if (content == null) unresolved++ else {
+                    val id = PhotoStore.hash(content)
+                    importedImages[id] = content; usedPaths.add(requireNotNull(sourcePath)); noteImages.add(id)
+                }
+            }
+            val source = Base64.encodeToString(name.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val metadata = Base64.encodeToString(original.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+            val text = PhotoStore.compose("<!-- moroshka-import-path-base64: $source -->\n<!-- moroshka-keep-json-base64: $metadata -->\n\n" + lines.joinToString("\n"), noteImages.toList())
+            val id = UUID.nameUUIDFromBytes(("moroshka-keep-import-v1\n" + name + "\n" + original).toByteArray(Charsets.UTF_8)).toString()
+            notes.add(Note(id, text))
         }
-        return Result(notes, unsupported, unresolved)
+        unsupported += images.keys.count { it !in usedPaths }
+        return Result(notes, importedImages, unsupported, unresolved)
     }
 }

@@ -155,6 +155,7 @@ test('MCP modern and legacy read-only tools have an independent bearer scope',as
 })
 
 test('accept only explicit metadata; preserve the original source and reject ambiguous links',()=>{
+  assert.deepEqual(linksOf('[[Цель|подпись]] и [[Другая#Раздел|ещё]]'), ['Цель','Другая'])
   const original='# Old\n\nBody\n\n#existing\n'
   assert.equal(applyProposal(original,{title:'$&',tags:['existing','new'],category:'idea'}),'# $&\n\nBody\n\n#existing\n\n#new #type-idea\n')
   assert.equal(applyProposal(original,{}),original)
