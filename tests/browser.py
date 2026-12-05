@@ -110,6 +110,20 @@ def calendar_and_plans_check(origin, browser):
     with page.expect_download() as repeated:
         page.locator("#calendar-add").click()
     assert repeated.value.suggested_filename.endswith(".ics")
+    # Google opens a prefilled form, and only the user can save the event there.
+    context.route("https://calendar.google.com/**", lambda route: route.fulfill(status=200, content_type="text/html", body="<title>Calendar fixture</title>"))
+    page.locator("#calendar-choose").click()
+    page.get_by_label("Календарь", exact=True).select_option("google")
+    with page.expect_popup() as popup_info:
+        page.locator("#calendar-confirm").click()
+    popup = popup_info.value
+    popup.wait_for_load_state()
+    from urllib.parse import urlparse, parse_qs
+    parsed = urlparse(popup.url)
+    query = parse_qs(parsed.query)
+    assert parsed.netloc == "calendar.google.com" and query["text"] == ["Встреча"]
+    assert "Позвонить врачу" in query["details"][0]
+    popup.close()
     page.get_by_label("Markdown").fill("# 8 марта 2026 года, полдень · 12:34\n\nОписание")
     page.locator("#calendar-add").click()
     expect(page.locator("#calendar-dialog")).to_be_visible()
