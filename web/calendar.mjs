@@ -11,7 +11,14 @@ function partsValid(y,m,d,h,minute,second=0){
 function localTime(y,m,d,h,minute){
   if(!partsValid(y,m,d,h,minute))return null
   const v=new Date(y,m-1,d,h,minute,0,0)
-  return v.getFullYear()===y&&v.getMonth()===m-1&&v.getDate()===d&&v.getHours()===h&&v.getMinutes()===minute?v.getTime():null
+  const same=x=>x.getFullYear()===y&&x.getMonth()===m-1&&x.getDate()===d&&x.getHours()===h&&x.getMinutes()===minute
+  if(!same(v))return null
+  const offsets=new Set([-172800000,-86400000,0,86400000,172800000].map(delta=>new Date(v.getTime()+delta).getTimezoneOffset()))
+  for(const offset of offsets){
+    const other=new Date(v.getTime()+(offset-v.getTimezoneOffset())*60000)
+    if(other.getTime()!==v.getTime()&&same(other))return null
+  }
+  return v.getTime()
 }
 // Only explicit dates and times; an absent year, date or time is never invented.
 export function explicitTimes(text){
@@ -63,7 +70,7 @@ export function timeRangeCount(text){
 export const hasTimeRange=text=>timeRangeCount(text)>0
 export function hasDurationHint(text){
   const source=scan(text).prose.map(({line})=>maskInlineCode(line)).join('\n')
-  return /(?:^|[\s,.;(])(?:на|длительностью|for|duration)\s+(?:\d{1,3}|полтора|два|две|три|четыре|пять|half|one|two|three)\s*(?:час(?:а|ов)?|минут(?:а|ы)?|мин\.?|hours?|hrs?|minutes?|mins?)(?=$|[\s,.;)!])/iu.test(source)
+  return /(?:^|[\s,.;(])(?:(?:\d{1,3}|полтора|два|две|три|четыре|пять|half|one|two|three)\s*(?:an?\s+)?(?:час(?:а|ов)?|ч\.?|минут(?:а|ы)?|мин\.?|д(?:ень|ня|ней)|hours?|hrs?|minutes?|mins?|days?)|полчаса|полдня|сутки)(?=$|[\s,.;)!])/iu.test(source)
 }
 export function calendarDescription(text){
   const source=setCompleted(stripImages(text),false), {lines,prose}=scan(source)

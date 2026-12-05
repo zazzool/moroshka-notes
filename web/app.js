@@ -627,10 +627,20 @@ function deliverCalendar(source,eventTitle,start,end,provider){
     $('saved').textContent='Файл скачан · импортируйте его в календарь'
   }else throw Error('Выберите календарь')
 }
-function showCalendarTime(input,output){
-  const timestamp=fromLocalInput($(input).value)
-  $(output).textContent=timestamp===null?'':new Intl.DateTimeFormat('ru-RU',
-    {day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(timestamp))
+function calendarTimeValue(which){
+  const value=$(which==='start'?'calendar-time':'calendar-end').value
+  const pending=calendarPending
+  if(pending&&pending[which]!==null&&value===pending[which+'Value'])return pending[which]
+  return fromLocalInput(value)
+}
+function showCalendarTime(which,output){
+  const timestamp=calendarTimeValue(which)
+  if(timestamp===null){$(output).textContent='';return}
+  const options={day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}
+  let formatter
+  try{formatter=new Intl.DateTimeFormat('ru-RU',{...options,timeZoneName:'shortOffset'})}
+  catch{formatter=new Intl.DateTimeFormat('ru-RU',{...options,timeZoneName:'short'})}
+  $(output).textContent=formatter.format(new Date(timestamp))
 }
 function showCalendarDestination(){
   $('calendar-status').textContent=$('calendar-provider').value==='google'?'Сохраните событие в Google Календаре.':'Импортируйте файл в выбранный календарь.'
@@ -646,11 +656,12 @@ function openCalendar(source,eventTitle,dateSource,force=false){
   const start=interval?.start??(times.length===1?times[0]:null)
   const end=interval?.end??(start!==null&&!ambiguousRange?start+3600000:null)
   if(!force&&preferred&&!ambiguousRange&&start!==null&&end!==null&&times.length<=1){deliverCalendar(source,eventTitle,start,end,preferred);return}
-  calendarPending={source,eventTitle};calendarEndEdited=ambiguousRange
+  const startValue=start===null?'':toLocalInput(start),endValue=end===null?'':toLocalInput(end)
+  calendarPending={source,eventTitle,start,end,startValue,endValue};calendarEndEdited=ambiguousRange
   $('calendar-event-title').value=eventTitle
-  $('calendar-time').value=start===null?'':toLocalInput(start)
-  $('calendar-end').value=end===null?'':toLocalInput(end)
-  showCalendarTime('calendar-time','calendar-friendly-time');showCalendarTime('calendar-end','calendar-friendly-end')
+  $('calendar-time').value=startValue
+  $('calendar-end').value=endValue
+  showCalendarTime('start','calendar-friendly-time');showCalendarTime('end','calendar-friendly-end')
   $('calendar-provider').value=preferred||'ics'
   $('calendar-hint').textContent=ambiguousRange?'Уточните начало и окончание события.':times.length>1?'В заметке несколько дат. Уточните время.':interval?'Проверьте время события.':'Если окончание не указано, выбран один час.'
   showCalendarDestination()
@@ -1072,21 +1083,26 @@ function start() {
   $('calendar-add').onclick = () => { try { persistEditor(); const n=notes.get(selected); if(n)openCalendar({...n},title(n),n.text) } catch(error) { report(error) } }
   $('calendar-choose').onclick = () => { try { persistEditor(); const n=notes.get(selected); if(n)openCalendar({...n},title(n),n.text,true) } catch(error) { report(error) } }
   $('calendar-time').oninput = () => {
-    showCalendarTime('calendar-time','calendar-friendly-time')
-    const start=fromLocalInput($('calendar-time').value)
-    if(!calendarEndEdited){$('calendar-end').value=start===null?'':toLocalInput(start+3600000);showCalendarTime('calendar-end','calendar-friendly-end')}
+    showCalendarTime('start','calendar-friendly-time')
+    const start=calendarTimeValue('start')
+    if(!calendarEndEdited){
+      const end=start===null?null:start+3600000, value=end===null?'':toLocalInput(end)
+      $('calendar-end').value=value
+      if(calendarPending){calendarPending.end=end;calendarPending.endValue=value}
+      showCalendarTime('end','calendar-friendly-end')
+    }
   }
-  $('calendar-end').oninput = () => { calendarEndEdited=true;showCalendarTime('calendar-end','calendar-friendly-end') }
+  $('calendar-end').oninput = () => { calendarEndEdited=true;showCalendarTime('end','calendar-friendly-end') }
   $('calendar-provider').onchange = showCalendarDestination
   $('calendar-cancel').onclick = () => $('calendar-dialog').close()
   $('calendar-dialog').addEventListener('close',()=>{calendarPending=null})
   $('calendar-confirm').onclick = () => {
     try{
       const pending=calendarPending;if(!pending)return
-      const start=fromLocalInput($('calendar-time').value)
-      if(start===null)throw Error('Укажите существующие дату и время события.')
-      const end=fromLocalInput($('calendar-end').value)
-      if(end===null||end<=start)throw Error('Укажите окончание позже начала события.')
+      const start=calendarTimeValue('start')
+      if(start===null)throw Error('Укажите однозначное местное время: при переводе часов оно может отсутствовать или повторяться.')
+      const end=calendarTimeValue('end')
+      if(end===null||end<=start)throw Error('Укажите однозначное окончание позже начала события.')
       const provider=$('calendar-provider').value, eventTitle=$('calendar-event-title').value.trim()
       if(!eventTitle)throw Error('Введите название события.')
       deliverCalendar(pending.source,eventTitle,start,end,provider)

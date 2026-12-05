@@ -28,22 +28,28 @@ internal class CalendarBridge(private val activity: Activity) {
         private val numericInterval = Regex("""(?<![0-9])(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})[ T](\d{2}):(\d{2})(?:\s*[–—]\s*|\s+-\s*|\s+(?:до|по|to|until)\s+)(\d{2}):(\d{2})(?![0-9:+Zz-])(?!\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\b)""", RegexOption.IGNORE_CASE)
         private val russianInterval = Regex("""(?<![0-9])(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})(?:\s+года)?\s*(?:,|в)\s*(\d{1,2}):(\d{2})(?:\s*[–—]\s*|\s+-\s*|\s+(?:до|по|to|until)\s+)(\d{1,2}):(\d{2})(?![0-9:+Zz-])(?!\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\b)""", RegexOption.IGNORE_CASE)
         private fun dateSource(text: String) = MarkdownMetadata.proseLines(text).joinToString("\n") { (_, line) -> MarkdownMetadata.outsideInlineCode(line) }
+        // DST gaps and overlaps have zero or two valid offsets; never guess one.
+        internal fun localMillis(year: Int, month: Int, day: Int, hour: Int, minute: Int): Long? = runCatching {
+            require(year in 1000..9999)
+            val local = java.time.LocalDateTime.of(year, month, day, hour, minute)
+            val offsets = java.time.ZoneId.systemDefault().rules.getValidOffsets(local)
+            if (offsets.size == 1) local.toInstant(offsets.single()).toEpochMilli() else null
+        }.getOrNull()
+        private fun localDate(date: String, hour: String, minute: String): Long? = runCatching {
+            val parts = date.split(if ('-' in date) '-' else '.').map { it.toInt() }
+            val (year, month, day) = if ('-' in date) parts else listOf(parts[2], parts[1], parts[0])
+            localMillis(year, month, day, hour.toInt(), minute.toInt())
+        }.getOrNull()
         fun explicitIntervals(text: String): List<Interval> {
             val source = dateSource(text); val result = mutableListOf<Interval>()
             fun add(start: Long?, end: Long?) { if (start != null && end != null && end > start) result.add(Interval(start, end)) }
             for (m in numericInterval.findAll(source)) {
-                val format = if ('-' in m.groupValues[1]) "yyyy-MM-dd HH:mm" else "dd.MM.yyyy HH:mm"
-                fun parse(hour: String, minute: String) = runCatching { SimpleDateFormat(format, Locale.ROOT).apply { isLenient = false }.parse(m.groupValues[1] + " " + hour + ":" + minute)?.time }.getOrNull()
-                add(parse(m.groupValues[2], m.groupValues[3]), parse(m.groupValues[4], m.groupValues[5]))
+                add(localDate(m.groupValues[1], m.groupValues[2], m.groupValues[3]), localDate(m.groupValues[1], m.groupValues[4], m.groupValues[5]))
             }
             for (m in russianInterval.findAll(source)) {
-                fun parse(hour: String, minute: String) = runCatching {
-                    Calendar.getInstance().apply {
-                        clear(); isLenient = false
-                        set(m.groupValues[3].toInt(), months.indexOf(m.groupValues[2].lowercase(Locale.ROOT)), m.groupValues[1].toInt(), hour.toInt(), minute.toInt(), 0)
-                    }.timeInMillis
-                }.getOrNull()
-                add(parse(m.groupValues[4], m.groupValues[5]), parse(m.groupValues[6], m.groupValues[7]))
+                val year=m.groupValues[3].toInt(); val month=months.indexOf(m.groupValues[2].lowercase(Locale.ROOT))+1; val day=m.groupValues[1].toInt()
+                add(localMillis(year, month, day, m.groupValues[4].toInt(), m.groupValues[5].toInt()),
+                    localMillis(year, month, day, m.groupValues[6].toInt(), m.groupValues[7].toInt()))
             }
             return result.distinct().take(11)
         }
@@ -54,7 +60,7 @@ internal class CalendarBridge(private val activity: Activity) {
             val remaining = source.replace(full, " ").replace(Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?[+-]\d{2}:\d{2}"""), " ")
             return minOf(2, fullCount + Regex("""(?<!\d)\d{1,2}:\d{2}\s*(?:[-–—]|до|по|to|until)\s*\d{1,2}:\d{2}(?!\d)""", RegexOption.IGNORE_CASE).findAll(remaining).take(2).count())
         }
-        fun hasDurationHint(text: String): Boolean = Regex("""(?:^|[\s,.;(])(?:на|длительностью|for|duration)\s+(?:\d{1,3}|полтора|два|две|три|четыре|пять|half|one|two|three)\s*(?:час(?:а|ов)?|минут(?:а|ы)?|мин\.?|hours?|hrs?|minutes?|mins?)(?=$|[\s,.;)!])""", RegexOption.IGNORE_CASE).containsMatchIn(dateSource(text))
+        fun hasDurationHint(text: String): Boolean = Regex("""(?:^|[\s,.;(])(?:(?:\d{1,3}|полтора|два|две|три|четыре|пять|half|one|two|three)\s*(?:an?\s+)?(?:час(?:а|ов)?|ч\.?|минут(?:а|ы)?|мин\.?|д(?:ень|ня|ней)|hours?|hrs?|minutes?|mins?|days?)|полчаса|полдня|сутки)(?=$|[\s,.;)!])""", RegexOption.IGNORE_CASE).containsMatchIn(dateSource(text))
         private fun interval(text: String, times: List<Long>): Interval? {
             val value = explicitIntervals(text).singleOrNull() ?: return null
             return value.takeIf { timeRangeCount(text) == 1 && times.all { time -> time == it.start } }
@@ -89,22 +95,19 @@ internal class CalendarBridge(private val activity: Activity) {
             val source = dateSource(text)
             val result = mutableListOf<Long>()
             for (m in timestamp.findAll(source)) {
-                val format = if ('-' in m.groupValues[1]) "yyyy-MM-dd HH:mm" else "dd.MM.yyyy HH:mm"
-                runCatching { SimpleDateFormat(format, Locale.ROOT).apply { isLenient = false }.parse(m.groupValues[1] + " " + m.groupValues[2])?.time }.getOrNull()?.let(result::add)
+                val time = m.groupValues[2].split(':')
+                localDate(m.groupValues[1], time[0], time[1])?.let(result::add)
             }
             for (m in namedUtc.findAll(source)) {
                 val format = if ('-' in m.groupValues[1]) "yyyy-MM-dd HH:mm" else "dd.MM.yyyy HH:mm"
                 runCatching { SimpleDateFormat(format, Locale.ROOT).apply { isLenient = false; timeZone = TimeZone.getTimeZone("UTC") }.parse(m.groupValues[1] + " " + m.groupValues[2])?.time }.getOrNull()?.let(result::add)
             }
             for (m in offsetTime.findAll(source)) runCatching { java.time.OffsetDateTime.parse(m.value).toInstant().toEpochMilli() }.getOrNull()?.let(result::add)
-            for (m in russian.findAll(source)) runCatching {
-                val month = months.indexOf(m.groupValues[2].lowercase(Locale.ROOT))
+            for (m in russian.findAll(source)) {
+                val month = months.indexOf(m.groupValues[2].lowercase(Locale.ROOT)) + 1
                 val time = if (m.groupValues[4].equals("полдень", true)) listOf("12", "00") else m.groupValues[4].split(':')
-                Calendar.getInstance().apply {
-                    clear(); isLenient = false
-                    set(m.groupValues[3].toInt(), month, m.groupValues[1].toInt(), time[0].toInt(), time[1].toInt(), 0)
-                }.timeInMillis
-            }.getOrNull()?.let(result::add)
+                localMillis(m.groupValues[3].toInt(), month, m.groupValues[1].toInt(), time[0].toInt(), time[1].toInt())?.let(result::add)
+            }
             return result.distinct().take(11)
         }
     }
@@ -186,11 +189,9 @@ internal class CalendarBridge(private val activity: Activity) {
         val value = Calendar.getInstance().apply { if (initial != null) timeInMillis = initial }
         DatePickerDialog(activity, { _, year, month, day ->
             TimePickerDialog(activity, { _, hour, minute ->
-                val selected = Calendar.getInstance().apply { isLenient = false; set(year, month, day, hour, minute, 0); set(Calendar.MILLISECOND, 0) }
-                try {
-                    val start = selected.timeInMillis
-                    if (askEnd) pickEnd(calendar, p, start) else insert(calendar, p, start, Math.addExact(start, 3600000L))
-                } catch (_: IllegalArgumentException) { show("Это местное время недоступно. Выберите другое.") }
+                val start = localMillis(year, month + 1, day, hour, minute)
+                if (start == null) show("Это местное время отсутствует или повторяется из-за перевода часов. Выберите другое или укажите часовой пояс в заметке.")
+                else if (askEnd) pickEnd(calendar, p, start) else insert(calendar, p, start, Math.addExact(start, 3600000L))
             }, value.get(Calendar.HOUR_OF_DAY), value.get(Calendar.MINUTE), true).show()
         }, value.get(Calendar.YEAR), value.get(Calendar.MONTH), value.get(Calendar.DAY_OF_MONTH)).show()
     }
@@ -198,10 +199,10 @@ internal class CalendarBridge(private val activity: Activity) {
         val value = Calendar.getInstance().apply { timeInMillis = Math.addExact(start, 3600000L) }
         DatePickerDialog(activity, { _, year, month, day ->
             TimePickerDialog(activity, { _, hour, minute ->
-                val selected = Calendar.getInstance().apply { isLenient = false; set(year, month, day, hour, minute, 0); set(Calendar.MILLISECOND, 0) }
-                val end = runCatching { selected.timeInMillis }.getOrNull()
+                val end = localMillis(year, month + 1, day, hour, minute)
                 if (end == null || end <= start) {
-                    AlertDialog.Builder(activity).setMessage("Окончание должно быть позже начала события.")
+                    val message = if (end == null) "Это местное время отсутствует или повторяется из-за перевода часов. Выберите другое." else "Окончание должно быть позже начала события."
+                    AlertDialog.Builder(activity).setMessage(message)
                         .setNegativeButton("Отмена") { _, _ -> pending = null }
                         .setPositiveButton("Выбрать") { _, _ -> pickEnd(calendar, p, start) }.show()
                 } else insert(calendar, p, start, end)

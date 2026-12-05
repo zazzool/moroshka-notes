@@ -185,6 +185,27 @@ def calendar_and_plans_check(origin, browser):
     Path("ux-artifacts").mkdir(exist_ok=True)
     mobile.screenshot(path="ux-artifacts/mobile-dark-calendar.png")
     dark.close()
+    # The fall-back hour occurs twice; an explicit offset must survive the first-time setup.
+    eastern = browser.new_context(accept_downloads=True, timezone_id="America/New_York")
+    zone = eastern.new_page()
+    zone.goto(origin)
+    zone.get_by_role("button", name="Создать заметку").click()
+    zone.get_by_label("Markdown").fill("# Встреча\n\n2026-11-01T01:30-04:00")
+    zone.locator("#calendar-add").click()
+    expect(zone.locator("#calendar-dialog")).to_be_visible()
+    assert zone.locator("#calendar-time").input_value() == "2026-11-01T01:30"
+    assert zone.locator("#calendar-end").input_value() == "2026-11-01T01:30"
+    expect(zone.locator("#calendar-friendly-time")).to_contain_text("GMT-4")
+    expect(zone.locator("#calendar-friendly-end")).to_contain_text("GMT-5")
+    with zone.expect_download() as offset_file:
+        zone.locator("#calendar-confirm").click()
+    offset_ics = offset_file.value.path().read_bytes().decode("utf-8")
+    assert "DTSTART:20261101T053000Z" in offset_ics and "DTEND:20261101T063000Z" in offset_ics
+    zone.get_by_label("Markdown").fill("# Встреча\n\n2026-11-01 01:30")
+    zone.locator("#calendar-add").click()
+    expect(zone.locator("#calendar-dialog")).to_be_visible()
+    assert zone.locator("#calendar-time").input_value() == ""
+    eastern.close()
 
 
 def history_check(origin, browser):
