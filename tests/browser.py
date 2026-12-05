@@ -110,7 +110,7 @@ def calendar_and_plans_check(origin, browser):
     with page.expect_download() as repeated:
         page.locator("#calendar-add").click()
     assert repeated.value.suggested_filename.endswith(".ics")
-    page.get_by_label("Markdown").fill("# Без даты\n\nОписание")
+    page.get_by_label("Markdown").fill("# 8 марта 2026 года, полдень · 12:34\n\nОписание")
     page.locator("#calendar-add").click()
     expect(page.locator("#calendar-dialog")).to_be_visible()
     assert page.locator("#calendar-time").input_value() == ""

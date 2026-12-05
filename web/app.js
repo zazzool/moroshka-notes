@@ -648,7 +648,7 @@ async function suggestPlans(){
     if(!d.active())return
     currentPinned(source,false)
     const items=validatePlans(source,result)
-    d.status(items.length?'Выберите задачу или событие. Источник указан для проверки.':'Явных задач или событий не найдено.')
+    d.status(items.length?(result.truncated?'Первые 12 000 символов. Выберите задачу или событие; источник указан для проверки.':'Выберите задачу или событие. Источник указан для проверки.'):(result.truncated?'В первых 12 000 символов явных задач или событий не найдено.':'Явных задач или событий не найдено.'))
     for(const item of items){
       const block=el('div','','linkgroup')
       block.append(el('strong',(item.kind==='task'?'Задача: ':'Событие: ')+item.title),el('p','«'+item.quote+'»'))
