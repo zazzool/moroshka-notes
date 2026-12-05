@@ -49,6 +49,11 @@ dependencies {
     implementation("com.github.mwiede:jsch:2.28.2")
     implementation("androidx.core:core:1.15.0")
     implementation("cz.adaptech.tesseract4android:tesseract4android:4.9.0")
+    implementation("io.noties.markwon:core:4.6.2")
+    implementation("io.noties.markwon:ext-strikethrough:4.6.2")
+    implementation("io.noties.markwon:ext-tables:4.6.2")
+    implementation("io.noties.markwon:ext-tasklist:4.6.2")
+    implementation("io.noties.markwon:html:4.6.2")
 }
 
 val prepareServer by tasks.registering(Sync::class) {

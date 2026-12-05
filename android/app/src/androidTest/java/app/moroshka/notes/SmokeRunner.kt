@@ -429,6 +429,9 @@ class SmokeRunner : Instrumentation() {
         check("📍 Примерный адрес" in rendered && location !in rendered)
         val fallback = NotePresentation.render(source, Color.MAGENTA) { _, _ -> }
         check("Открыть место на карте" in fallback)
+        val prepared = RichMarkdown.prepare("# Заголовок\n\n[[Цель|подпись]] #метка\n\n```\n[[не ссылка]] #код\n```", emptyMap())
+        check("moroshka://note?value=" in prepared && "moroshka://tag?value=" in prepared)
+        check("```\n[[не ссылка]] #код\n```" in prepared)
         check(NoteState.completed(marked) && NoteState.display(marked) == source)
         check(NoteState.completed(MarkdownMetadata.add(marked, "другое")))
         check(NoteState.setCompleted(marked, false) == source)
@@ -484,6 +487,12 @@ class SmokeRunner : Instrumentation() {
             val reader = requireNotNull(find(root) { it.tag == "noteReader" }) as android.widget.TextView
             check(reader.isShown && !requireNotNull(findEditor(root)).isShown)
             check(!reader.text.toString().startsWith("# ") && "жирный" in reader.text)
+            val rich = RichMarkdown(activity, Design(activity)) { _, _ -> }
+            val preview = android.widget.TextView(activity)
+            rich.setText(preview, keepNote.text, emptyMap())
+            check("moroshka-keep-json-base64" !in preview.text.toString())
+            rich.setText(preview, "# Заголовок\n\n*курсив* и **жирный**\n\n| A | B |\n|---|---|\n| 1 | 2 |", emptyMap())
+            check(!preview.text.toString().contains("**жирный**") && !preview.text.toString().startsWith("# "))
             val text = reader.text as android.text.Spanned
             check(text.getSpans(0, text.length, android.text.style.ClickableSpan::class.java).size >= 3)
             check((find(root) { it is Button && it.text.toString() == "Готово" } as Button).performClick())

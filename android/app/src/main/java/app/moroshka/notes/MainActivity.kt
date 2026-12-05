@@ -823,11 +823,7 @@ class MainActivity : Activity() {
             movementMethod = android.text.method.LinkMovementMethod.getInstance()
             tag = "noteReader"
         }
-        fun updateReader() {
-            reader.paintFlags = if (NoteState.completed(field.text.toString()))
-                reader.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
-            else reader.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv()
-            reader.text = NotePresentation.render(field.text.toString(), design.secondary, addresses) { kind, value -> safely {
+        val richMarkdown = RichMarkdown(this, design) { kind, value -> safely {
                 flush()
                 when (kind) {
                     "tag" -> { search = "#" + value; page = "search"; library() }
@@ -844,6 +840,11 @@ class MainActivity : Activity() {
                     "url" -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(value)))
                 }
             } }
+        fun updateReader() {
+            reader.paintFlags = if (NoteState.completed(field.text.toString()))
+                reader.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+            else reader.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv()
+            richMarkdown.setText(reader, field.text.toString(), addresses)
         }
         val readingScroll = ScrollView(this).apply {
             background = design.panel(design.surface, 20, true)

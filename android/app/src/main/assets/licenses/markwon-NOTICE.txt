@@ -1,0 +1,2 @@
+Markwon 4.6.2: Copyright 2019 Dimitry Ivanov, licensed under Apache License 2.0. Project: https://github.com/noties/Markwon
+commonmark-java: Copyright 2015 Robin Stocker and contributors, licensed under the BSD 2-Clause License. Project: https://github.com/commonmark/commonmark-java
