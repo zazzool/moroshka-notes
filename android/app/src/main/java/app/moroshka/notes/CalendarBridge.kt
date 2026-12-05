@@ -19,9 +19,10 @@ internal class CalendarBridge(private val activity: Activity) {
     companion object {
         const val REQUEST = 61
         // Only unambiguous date + time without a timezone suffix. No inferred year or time.
-        private val timestamp = Regex("(?<![0-9])(\\d{4}-\\d{2}-\\d{2}|\\d{2}\\.\\d{2}\\.\\d{4})[ T](\\d{2}:\\d{2})(?![0-9:+Zz-])")
+        private val timestamp = Regex("(?<![0-9])(\\d{4}-\\d{2}-\\d{2}|\\d{2}\\.\\d{2}\\.\\d{4})[ T](\\d{2}:\\d{2})(?![0-9:+Zz-])(?!\\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\\b)", RegexOption.IGNORE_CASE)
+        private val namedUtc = Regex("(?<![0-9])(\\d{4}-\\d{2}-\\d{2}|\\d{2}\\.\\d{2}\\.\\d{4})[ T](\\d{2}:\\d{2})\\s*(?:UTC|GMT)\\b(?!\\s*[+\\-\\d])", RegexOption.IGNORE_CASE)
         private val offsetTime = Regex("(?<![0-9])\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})(?![0-9])")
-        private val russian = Regex("(?<![0-9])(\\d{1,2})\\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\\s+(\\d{4})(?:\\s+года)?\\s*(?:,|в)\\s*(полдень|\\d{1,2}:\\d{2})(?![0-9:])", RegexOption.IGNORE_CASE)
+        private val russian = Regex("(?<![0-9])(\\d{1,2})\\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\\s+(\\d{4})(?:\\s+года)?\\s*(?:,|в)\\s*(полдень|\\d{1,2}:\\d{2})(?![0-9:+Zz-])(?!\\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\\b)", RegexOption.IGNORE_CASE)
         private val months = listOf("января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря")
         private val importedMetadata = Regex("^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->\\r?$")
         /** Keep user Markdown, but do not leak internal import metadata to calendar services. */
@@ -48,13 +49,18 @@ internal class CalendarBridge(private val activity: Activity) {
             return intent
         }
         fun explicitTimes(text: String): List<Long> {
+            val source = MarkdownMetadata.proseLines(text).joinToString("\n") { (_, line) -> MarkdownMetadata.outsideInlineCode(line) }
             val result = mutableListOf<Long>()
-            for (m in timestamp.findAll(text)) {
+            for (m in timestamp.findAll(source)) {
                 val format = if ('-' in m.groupValues[1]) "yyyy-MM-dd HH:mm" else "dd.MM.yyyy HH:mm"
                 runCatching { SimpleDateFormat(format, Locale.ROOT).apply { isLenient = false }.parse(m.groupValues[1] + " " + m.groupValues[2])?.time }.getOrNull()?.let(result::add)
             }
-            for (m in offsetTime.findAll(text)) runCatching { java.time.OffsetDateTime.parse(m.value).toInstant().toEpochMilli() }.getOrNull()?.let(result::add)
-            for (m in russian.findAll(text)) runCatching {
+            for (m in namedUtc.findAll(source)) {
+                val format = if ('-' in m.groupValues[1]) "yyyy-MM-dd HH:mm" else "dd.MM.yyyy HH:mm"
+                runCatching { SimpleDateFormat(format, Locale.ROOT).apply { isLenient = false; timeZone = TimeZone.getTimeZone("UTC") }.parse(m.groupValues[1] + " " + m.groupValues[2])?.time }.getOrNull()?.let(result::add)
+            }
+            for (m in offsetTime.findAll(source)) runCatching { java.time.OffsetDateTime.parse(m.value).toInstant().toEpochMilli() }.getOrNull()?.let(result::add)
+            for (m in russian.findAll(source)) runCatching {
                 val month = months.indexOf(m.groupValues[2].lowercase(Locale.ROOT))
                 val time = if (m.groupValues[4].equals("полдень", true)) listOf("12", "00") else m.groupValues[4].split(':')
                 Calendar.getInstance().apply {

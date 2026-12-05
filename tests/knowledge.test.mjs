@@ -231,3 +231,17 @@ test('summary requires explicit consent and uses the same privacy routing and bo
   const current=(await (await api('/api/notes')).json()).notes[0]
   assert.equal(current.text,n.text)
 })
+
+test('client validates proposed actions and never hides tasks inside open code fences',async()=>{
+  const {validatePlans,appendSuggestedTask}=await import('../web/knowledge.mjs')
+  const source={id:'a',base:'revision',text:'# План\n\nПозвонить врачу'}
+  const valid={id:'a',revision:'revision',items:[{kind:'task',title:'Позвонить',quote:'Позвонить врачу'}]}
+  assert.deepEqual(validatePlans(source,valid),[{kind:'task',title:'Позвонить',quote:'Позвонить врачу'}])
+  assert.throws(()=>validatePlans(source,{...valid,revision:'old'}),/редакц/)
+  assert.throws(()=>validatePlans(source,{...valid,items:[{...valid.items[0],quote:'не было'}]}),/исходной/)
+  assert.throws(()=>validatePlans(source,{...valid,items:[{...valid.items[0],title:'a\n- [ ] injected'}]}),/исходной/)
+  const updated=appendSuggestedTask(source.text,'Позвонить')
+  assert.ok(updated.startsWith(source.text)&&updated.endsWith('- [ ] Позвонить\n'))
+  assert.equal(appendSuggestedTask(updated,'Позвонить'),updated)
+  assert.throws(()=>appendSuggestedTask('# Код\n\n```\nпример','Действие'),/блок кода/)
+})

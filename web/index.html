@@ -24,7 +24,7 @@
 </form></main>
 <section id="reader" hidden><div class="readerBar"><button id="close" aria-label="Закрыть редактор">← Библиотека</button><button id="export">Экспорт</button></div>
 <label for="body">Markdown</label><textarea id="body" spellcheck="true" placeholder="# Название заметки"></textarea>
-<div id="note-photos" hidden></div><div id="note-attachments" class="editorActions" hidden aria-label="Вложения"></div><div class="editorActions"><span id="saved" role="status"></span><button id="complete-note">Готово</button><button id="add-photo">Добавить фото</button><button id="recognize-photo" hidden>Распознать текст</button></div><details id="editor-tools" open><summary>Действия заметки</summary><div class="editorActions"><button id="history">История сервера</button><button id="delete-note">В корзину сервера</button><button id="ai-analyze" class="summary-button">Предложения ИИ</button><button id="ai-links">Предложения связей</button><button id="summary" class="summary-button">Краткое содержание</button></div></details>
+<div id="note-photos" hidden></div><div id="note-attachments" class="editorActions" hidden aria-label="Вложения"></div><div class="editorActions"><span id="saved" role="status"></span><button id="complete-note">Готово</button><button id="calendar-add">В календарь</button><button id="add-photo">Добавить фото</button><button id="recognize-photo" hidden>Распознать текст</button></div><details id="editor-tools" open><summary>Действия заметки</summary><div class="editorActions"><button id="history">История сервера</button><button id="delete-note">В корзину сервера</button><button id="ai-analyze" class="summary-button">Предложения ИИ</button><button id="ai-links">Предложения связей</button><button id="ai-plans">Планы и задачи ИИ</button><button id="calendar-choose">Календарь · выбрать другой</button><button id="summary" class="summary-button">Краткое содержание</button></div></details>
 <div id="related"></div></section></div>
 <input id="photo-file" type="file" accept="image/*" hidden>
 <input id="camera-file" type="file" accept="image/*" capture="environment" hidden>
@@ -52,5 +52,11 @@
 <dialog id="knowledge-dialog" aria-labelledby="knowledge-title"><h2 id="knowledge-title"></h2>
 <p id="knowledge-status" role="status"></p><div id="knowledge-body"></div>
 <form method="dialog"><div class="row"><button>Закрыть</button></div></form></dialog>
+<dialog id="calendar-dialog" aria-labelledby="calendar-title"><h2 id="calendar-title">В календарь</h2>
+<p id="calendar-hint">Выберите время и способ добавления. Событие займёт один час.</p>
+<label for="calendar-time">Дата и время события</label><input id="calendar-time" type="datetime-local" required>
+<label for="calendar-provider">Календарь</label><select id="calendar-provider"><option value="ics">Файл .ics · Яндекс, Mail, Nextcloud и другие</option><option value="google">Google Календарь</option></select>
+<p id="calendar-status" role="status">Файл нужно импортировать в выбранный календарь; Google откроет форму для сохранения.</p>
+<div class="row"><button id="calendar-cancel">Отмена</button><button id="calendar-confirm" class="primary">Продолжить</button></div></dialog>
 <dialog id="message"><h2 id="msgTitle"></h2><p id="msgText"></p><form method="dialog"><button>Закрыть</button></form></dialog>
 </body></html>

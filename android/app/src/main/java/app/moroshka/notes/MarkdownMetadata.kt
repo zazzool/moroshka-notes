@@ -53,6 +53,8 @@ object MarkdownMetadata {
         }
         return result.toString()
     }
+    internal fun outsideInlineCode(line: String): String = mask(line)
+
     fun title(text:String):String = proseLines(text).firstNotNullOfOrNull { (_,line) ->
         heading.find(line)?.groupValues?.get(2)?.trim()?.takeIf { it.isNotEmpty() }
     } ?: "Без названия"

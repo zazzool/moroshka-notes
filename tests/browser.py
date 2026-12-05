@@ -91,6 +91,52 @@ def attachment_export_check(origin, browser):
     context.close()
 
 
+def calendar_and_plans_check(origin, browser):
+    context = browser.new_context(accept_downloads=True)
+    page = context.new_page()
+    page.goto(origin)
+    page.get_by_role("button", name="Создать заметку").click()
+    original = "# Встреча\n\nПозвонить врачу. Встреча 2026-03-08 12:00."
+    page.get_by_label("Markdown").fill(original)
+    page.locator("#calendar-add").click()
+    expect(page.locator("#calendar-dialog")).to_be_visible()
+    assert page.locator("#calendar-time").input_value().endswith("T12:00")
+    with page.expect_download() as downloaded:
+        page.locator("#calendar-confirm").click()
+    ics = downloaded.value.path().read_bytes().decode("utf-8")
+    assert "BEGIN:VCALENDAR\r\n" in ics and "SUMMARY:Встреча" in ics and "DTEND:" in ics
+    expect(page.locator("#calendar-dialog")).not_to_be_visible()
+    # The remembered destination makes the same action a single click.
+    with page.expect_download() as repeated:
+        page.locator("#calendar-add").click()
+    assert repeated.value.suggested_filename.endswith(".ics")
+    page.get_by_label("Markdown").fill("# Без даты\n\nОписание")
+    page.locator("#calendar-add").click()
+    expect(page.locator("#calendar-dialog")).to_be_visible()
+    assert page.locator("#calendar-time").input_value() == ""
+    page.locator("#calendar-cancel").click()
+    page.get_by_label("Markdown").fill(original)
+    connect(page)
+    page.locator("#sync").click()
+    expect(page.locator("#status")).to_have_text("Синхронизировано")
+    def respond(route):
+        data = route.request.post_data_json
+        assert data["consent"] is True
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({
+            "id":data["id"],"revision":data["revision"],"truncated":False,
+            "items":[{"kind":"task","title":"Позвонить врачу","quote":"Позвонить врачу"}]
+        }, ensure_ascii=False))
+    page.route("**/api/ai/plans", respond)
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#ai-plans").click()
+    expect(page.locator("#knowledge-dialog")).to_be_visible()
+    expect(page.locator("#knowledge-body")).to_contain_text("Позвонить врачу")
+    page.get_by_role("button", name="Добавить в заметку").click()
+    assert "- [ ] Позвонить врачу" in page.get_by_label("Markdown").input_value()
+    expect(page.locator("#saved")).to_have_text("Сохранено на устройстве")
+    context.close()
+
+
 def history_check(origin, browser):
     ctx = browser.new_context()
     page = ctx.new_page()
@@ -541,6 +587,7 @@ def check(origin, directory):
         design.close()
         backup_check(origin, browser)
         attachment_export_check(origin, browser)
+        calendar_and_plans_check(origin, browser)
         first, second = browser.new_context(), browser.new_context(viewport={"width": 390, "height": 840})
         a, b = first.new_page(), second.new_page()
         a.goto(origin)

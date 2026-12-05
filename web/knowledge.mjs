@@ -1,6 +1,6 @@
 // Metadata proposals are never an automatic rewrite. Preserve the source except
 // the explicitly accepted heading, append (or prefix) only validated tags.
-import { addTags, removeTags, renameHeading, tagName } from './markdown.mjs'
+import { addTags, removeTags, renameHeading, tagName, scan } from './markdown.mjs'
 const tagPattern=tagName
 export const categoryLabels={note:'Заметка',task:'Задача',idea:'Идея',project:'Проект',reference:'Материал'}
 export function applyProposal(text,{title=null,tags=[],category=null}={}){
@@ -27,4 +27,23 @@ export function appendLink(text,target,allTitles,existing){
   const updated='[['+target+']]\n\n'+text
   if(new TextEncoder().encode(updated).length>512*1024)throw Error('Предел одной заметки — 512 КиБ')
   return updated
+}
+// A provider response is untrusted until it is tied to the exact local note.
+export function validatePlans(source,result){
+  if(!result||result.id!==source.id||result.revision!==source.base||!Array.isArray(result.items)||result.items.length>10)throw Error('Получена другая редакция заметки')
+  return result.items.map(item=>{
+    if(!item||!['task','event'].includes(item.kind)||typeof item.title!=='string'||!item.title.trim()||item.title.length>160||/[\u0000-\u001f\u007f]/u.test(item.title)||
+       typeof item.quote!=='string'||!item.quote.trim()||item.quote.length>1000||!source.text.includes(item.quote))throw Error('Предложение не соответствует исходной заметке')
+    return {kind:item.kind,title:item.title.trim(),quote:item.quote}
+  })
+}
+export function appendSuggestedTask(text,title){
+  if(typeof title!=='string'||!title.trim()||title.length>160||/[\u0000-\u001f\u007f]/u.test(title))throw Error('Некорректная задача')
+  const line='- [ ] '+title.trim()
+  if(text.split('\n').includes(line))return text
+  if(scan(text).openFence)throw Error('Закройте незавершённый блок кода перед добавлением задачи')
+  const separator=text.endsWith('\n\n')?'':text.endsWith('\n')?'\n':'\n\n'
+  const result=text+separator+line+'\n'
+  if(new TextEncoder().encode(result).length>512*1024)throw Error('Предел одной заметки — 512 КиБ')
+  return result
 }

@@ -1,0 +1,43 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {explicitTimes,calendarDescription,makeIcs,googleCalendarUrl,toLocalInput,fromLocalInput} from '../web/calendar.mjs'
+
+test('only unambiguous valid explicit dates are used without inventing fields',()=>{
+  assert.equal(explicitTimes('8 марта 2026 года, полдень').length,1)
+  assert.equal(explicitTimes('2026-03-08T12:00Z')[0],Date.parse('2026-03-08T12:00Z'))
+  assert.equal(explicitTimes('2026-03-08 12:00 UTC')[0],Date.parse('2026-03-08T12:00Z'))
+  assert.equal(explicitTimes('2026-03-08 12:00 UTC+03').length,0)
+  assert.equal(explicitTimes('2026-03-08 12:00 MSK').length,0)
+  assert.equal(explicitTimes('8 марта 2026 года, полдень UTC').length,0)
+  assert.equal(explicitTimes('```\n2026-03-08 12:00\n```').length,0)
+  assert.equal(explicitTimes('`2026-03-08 12:00`').length,0)
+  assert.equal(explicitTimes('2026-03-08T12:00+03:00')[0],Date.parse('2026-03-08T09:00Z'))
+  for(const value of ['2026-02-31 12:00','8 марта в 12:00','2026-03-08','2026-03-08T12:00+14:30'])assert.equal(explicitTimes(value).length,0,value)
+  assert.equal(explicitTimes('2026-03-08 12:00 и 2026-03-09 15:30').length,2)
+  const value=explicitTimes('2026-03-08 12:00')[0]
+  assert.equal(fromLocalInput(toLocalInput(value)),value)
+  assert.equal(fromLocalInput('2026-02-31T12:00'),null)
+})
+test('calendar export preserves content and omits generated private metadata',()=>{
+  const metadata='<!-- moroshka-keep-json-base64: c2VjcmV0 -->'
+  const id='a'.repeat(64), source=metadata+'\n\n# Тема\n\n[Вложение: файл.pdf](moroshka-asset:'+id+')\n\n```\n'+metadata+'\n```'
+  const description=calendarDescription(source)
+  assert.ok(description.startsWith('# Тема'))
+  assert.ok(description.includes('Вложение: файл.pdf'))
+  assert.ok(!description.includes(id))
+  assert.equal(description.split(metadata).length,2)
+  const ics=makeIcs({title:'Встреча, проект; тест\\',description:'Строка 1\nBEGIN:VEVENT',start:Date.parse('2026-03-08T12:00Z'),uid:'12345678',now:Date.parse('2026-01-01T00:00Z')})
+  assert.match(ics,/DTSTART:20260308T120000Z\r\nDTEND:20260308T130000Z/)
+  assert.ok(ics.includes('SUMMARY:Встреча\\, проект\\; тест\\\\'))
+  assert.ok(ics.includes('Строка 1\\nBEGIN:VEVENT'))
+  assert.equal(ics.split('BEGIN:VEVENT').length,3) // the second occurrence is escaped in DESCRIPTION
+  assert.ok(ics.split('\r\n').every(line=>new TextEncoder().encode(line).length<=75))
+  const url=new URL(googleCalendarUrl({title:'Проверка',description:'Пример',start:Date.parse('2026-03-08T12:00Z')}))
+  assert.equal(url.origin,'https://calendar.google.com')
+  assert.equal(url.searchParams.get('dates'),'20260308T120000Z/20260308T130000Z')
+  assert.equal(url.searchParams.get('details'),'Пример')
+})
+
+test('oversized Google links fail explicitly instead of dropping note content',()=>{
+  assert.throws(()=>googleCalendarUrl({title:'Длинная заметка',description:'я'.repeat(5000),start:Date.parse('2026-03-08T12:00Z')}),/слишком велика/)
+})

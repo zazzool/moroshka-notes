@@ -1,6 +1,7 @@
 import { encodeArchive, decodeArchiveBundle, planRestore, maxArchiveBytes } from '/backup.mjs'
 import { pullSnapshot } from '/sync-pull.mjs'
-import { applyProposal, appendLink, categoryLabels } from '/knowledge.mjs'
+import { applyProposal, appendLink, categoryLabels, validatePlans, appendSuggestedTask } from '/knowledge.mjs'
+import { explicitTimes, calendarDescription, makeIcs, googleCalendarUrl, toLocalInput, fromLocalInput } from '/calendar.mjs'
 import { titleOf, linksOf, tagsOf, scan } from '/markdown.mjs'
 import { imageRefs, appendImage, stripImages, composeImages, feedContent, isCompleted, setCompleted } from '/media-format.mjs'
 import { getImage, saveImage, importPhoto, pullImages, pushImages } from '/media-store.mjs'
@@ -606,6 +607,66 @@ async function semanticDialog(){
   }
   try{await refresh()}catch(e){if(d.active())d.status(e.message)}
 }
+const calendarPreference='moroshka.calendar.destination.v1'
+let calendarPending=null
+function savedCalendar(){
+  try{const value=localStorage.getItem(calendarPreference);return ['ics','google'].includes(value)?value:null}catch{return null}
+}
+function deliverCalendar(source,eventTitle,start,provider){
+  currentPinned(source,true)
+  const data={title:eventTitle,description:calendarDescription(source.text),start}
+  if(provider==='google'){
+    const link=document.createElement('a');link.href=googleCalendarUrl(data);link.target='_blank';link.rel='noopener noreferrer';link.click()
+    $('saved').textContent='Откроется Google Календарь · сохраните событие там'
+  }else if(provider==='ics'){
+    const bytes=makeIcs({...data,uid:crypto.randomUUID()}), url=URL.createObjectURL(new Blob([bytes],{type:'text/calendar;charset=utf-8'}))
+    const link=document.createElement('a');link.href=url;link.download=(eventTitle.replace(/[^\p{L}\p{N} _-]/gu,'_').slice(0,100)||'Moroshka')+'.ics';link.click()
+    setTimeout(()=>URL.revokeObjectURL(url),1000)
+    $('saved').textContent='Файл скачан · импортируйте его в календарь'
+  }else throw Error('Выберите календарь')
+}
+function openCalendar(source,eventTitle,dateSource,force=false){
+  currentPinned(source,true)
+  // The automatically generated note heading is the capture date, not an event date.
+  const withoutCaptureTitle=dateSource.replace(/^# \d{1,2} [^\n]+? \d{4} года, (?:ночь|утро|полдень|день|вечер) · \d{2}:\d{2}\r?$/gmu,'')
+  const times=explicitTimes(withoutCaptureTitle), preferred=savedCalendar()
+  if(!force&&preferred&&times.length===1){deliverCalendar(source,eventTitle,times[0],preferred);return}
+  calendarPending={source,eventTitle}
+  $('calendar-time').value=times.length===1?toLocalInput(times[0]):''
+  $('calendar-provider').value=preferred||'ics'
+  $('calendar-hint').textContent=times.length>1?'В заметке несколько дат. Выберите время события.':'Укажите время и способ добавления. Событие займёт один час.'
+  $('calendar-status').textContent='Файл нужно импортировать в выбранный календарь; Google откроет форму для сохранения.'
+  $('calendar-dialog').showModal()
+}
+async function suggestPlans(){
+  if(busy)return
+  const source=pinnedSelection(false);if(!source)return
+  if(!confirm('Передать OpenRouter до 12 000 символов заметки для поиска задач и событий? Запрос может быть платным.'))return
+  const d=knowledgeDialog('Планы и задачи ИИ');if(!d)return
+  try{
+    const result=await api('/api/ai/plans','POST',{id:source.id,revision:source.base,consent:true})
+    if(!d.active())return
+    currentPinned(source,false)
+    const items=validatePlans(source,result)
+    d.status(items.length?'Выберите задачу или событие. Источник указан для проверки.':'Явных задач или событий не найдено.')
+    for(const item of items){
+      const block=el('div','','linkgroup')
+      block.append(el('strong',(item.kind==='task'?'Задача: ':'Событие: ')+item.title),el('p','«'+item.quote+'»'))
+      block.append(knowledgeButton(item.kind==='task'?'Добавить в заметку':'В календарь',()=>{
+        currentPinned(source,false)
+        if(item.kind==='event'){
+          d.close()
+          try { openCalendar(source,item.title,item.quote) } catch(error) { report(error) }
+        }else{
+          const text=appendSuggestedTask(source.text,item.title)
+          if(text===source.text){d.status('Такая задача уже есть в заметке.');return}
+          put({...source,text,dirty:true});$('body').value=stripImages(text);$('saved').textContent='Сохранено на устройстве';render();d.close()
+        }
+      }))
+      d.body.append(block)
+    }
+  }catch(error){if(d.active())d.status(error.message)}
+}
 async function suggestLinks(){
   if(busy)return
   const mode=processingMode('links');if(!mode)return
@@ -990,6 +1051,22 @@ function start() {
     }catch(e){report(e)}
   }
   $('processing-settings').onclick=processingSettings
+  $('calendar-add').onclick = () => { try { persistEditor(); const n=notes.get(selected); if(n)openCalendar({...n},title(n),n.text) } catch(error) { report(error) } }
+  $('calendar-choose').onclick = () => { try { persistEditor(); const n=notes.get(selected); if(n)openCalendar({...n},title(n),n.text,true) } catch(error) { report(error) } }
+  $('calendar-cancel').onclick = () => $('calendar-dialog').close()
+  $('calendar-dialog').addEventListener('close',()=>{calendarPending=null})
+  $('calendar-confirm').onclick = () => {
+    try{
+      const pending=calendarPending;if(!pending)return
+      const start=fromLocalInput($('calendar-time').value)
+      if(start===null)throw Error('Укажите существующие дату и время события.')
+      const provider=$('calendar-provider').value
+      deliverCalendar(pending.source,pending.eventTitle,start,provider)
+      try{localStorage.setItem(calendarPreference,provider)}catch{}
+      $('calendar-dialog').close()
+    }catch(error){$('calendar-status').textContent=error.message}
+  }
+  $('ai-plans').onclick = suggestPlans
   $('ai-analyze').onclick = analyzeNote
   $('ai-search').onclick = semanticDialog
   $('ai-links').onclick = suggestLinks
