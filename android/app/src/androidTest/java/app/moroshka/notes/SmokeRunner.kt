@@ -466,6 +466,11 @@ class SmokeRunner : Instrumentation() {
         check("```\n[Два](two.md)\n```" in imported.notes.single { it.title == "Один" }.text)
         check(MarkdownImport.parse(archive.inputStream()).notes == imported.notes)
         check(BackupArchive.decode(BackupArchive.encode(imported.notes, { imported.images[it] }, { imported.attachments[it] })).map { it.note } == imported.notes)
+        val csvSource = "Name,Details\r\nAlpha,\"first, second\"\r\nBeta,\"line one\nline two\""
+        val csv = MarkdownImport.parse(zip(mapOf("folder/Table.csv" to csvSource.toByteArray())).inputStream())
+        check(csv.notes.single().title == "Table" && "first, second" in csv.notes.single().text && "line one line two" in csv.notes.single().text)
+        check(csv.attachments[AttachmentStore.refs(csv.notes.single().text).single().id]!!.contentEquals(csvSource.toByteArray()))
+        check(runCatching { CsvImport.markdown("name\n\"unclosed", "bad.csv") }.isFailure)
         val htmlSource = "<html><body><h1>Страница</h1><p>Текст <b>важный</b></p></body></html>"
         val html = MarkdownImport.parse(zip(mapOf("folder/page.html" to htmlSource.toByteArray())).inputStream())
         val htmlNote = html.notes.single()
