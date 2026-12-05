@@ -454,6 +454,7 @@ class SmokeRunner : Instrumentation() {
         check(CalendarBridge.timeRangeCount("2026-03-08T12:00Z–2026-03-08T13:30Z") == 1)
         check(CalendarBridge.timeRangeCount("`12:00–13:30`") == 0)
         check(CalendarBridge.timeRangeCount("12:00 to 13:30") == 1)
+        check(CalendarBridge.timeRangeCount("8 марта 2026 года, полдень до 14:00") == 1)
         check(CalendarBridge.hasDurationHint("Встреча на 2 часа"))
         check(CalendarBridge.hasDurationHint("Встреча длится 2 часа"))
         check(CalendarBridge.hasDurationHint("Встреча на полчаса"))
