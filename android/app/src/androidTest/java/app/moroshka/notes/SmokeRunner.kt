@@ -466,6 +466,10 @@ class SmokeRunner : Instrumentation() {
         check("```\n[Два](two.md)\n```" in imported.notes.single { it.title == "Один" }.text)
         check(MarkdownImport.parse(archive.inputStream()).notes == imported.notes)
         check(BackupArchive.decode(BackupArchive.encode(imported.notes, { imported.images[it] }, { imported.attachments[it] })).map { it.note } == imported.notes)
+        val roamSource = """[{"title":"Roam","children":[{"string":"Root [[Цель]]","children":[{"string":"Child"}]}]}]"""
+        val roam = MarkdownImport.parse(zip(mapOf("roam.json" to roamSource.toByteArray())).inputStream())
+        check(roam.notes.single().title == "Roam" && "  - Child" in roam.notes.single().text && "Цель" in roam.notes.single().links)
+        check(roam.attachments[AttachmentStore.refs(roam.notes.single().text).single().id]!!.contentEquals(roamSource.toByteArray()))
         val csvSource = "Name,Details\r\nAlpha,\"first, second\"\r\nBeta,\"line one\nline two\""
         val csv = MarkdownImport.parse(zip(mapOf("folder/Table.csv" to csvSource.toByteArray())).inputStream())
         check(csv.notes.single().title == "Table" && "first, second" in csv.notes.single().text && "line one line two" in csv.notes.single().text)

@@ -40,6 +40,7 @@ internal object MarkdownImport {
         val files = linkedMapOf<String, String>()
         val keepFiles = linkedMapOf<String, Pair<String, org.json.JSONObject>>()
         val enexFiles = linkedMapOf<String, ByteArray>()
+        val roamFiles = linkedMapOf<String, Pair<String, org.json.JSONArray>>()
         val images = linkedMapOf<String, ByteArray>()
         val assets = linkedMapOf<String, ByteArray>()
         val seen = mutableSetOf<String>()
@@ -75,11 +76,13 @@ internal object MarkdownImport {
                         .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes.toByteArray())).toString()
                     val obj = runCatching {
                         val parser = org.json.JSONTokener(text)
-                        val value = parser.nextValue() as? org.json.JSONObject
+                        val value = parser.nextValue()
                         if (parser.nextClean() != '\u0000') null else value
                     }.getOrNull()
-                    if (obj != null && obj.opt("title") is String && (obj.opt("textContent") is String || obj.opt("listContent") is org.json.JSONArray) && !obj.optBoolean("isTrashed"))
+                    if (obj is org.json.JSONObject && obj.opt("title") is String && (obj.opt("textContent") is String || obj.opt("listContent") is org.json.JSONArray) && !obj.optBoolean("isTrashed"))
                         keepFiles[name] = text to obj
+                    else if (obj is org.json.JSONArray && obj.length() > 0 && obj.optJSONObject(0)?.opt("title") is String)
+                        roamFiles[name] = text to obj
                     else if (bytes.size() > 0) assets[name] = bytes.toByteArray() else unsupported++
                 } else if (enex) {
                     enexFiles[name] = bytes.toByteArray()
@@ -90,7 +93,7 @@ internal object MarkdownImport {
                 zip.closeEntry()
             }
         }
-        require(files.isNotEmpty() || keepFiles.isNotEmpty() || enexFiles.isNotEmpty()) { "В архиве не найдены заметки поддерживаемых форматов" }
+        require(files.isNotEmpty() || keepFiles.isNotEmpty() || enexFiles.isNotEmpty() || roamFiles.isNotEmpty()) { "В архиве не найдены заметки поддерживаемых форматов" }
         val titles = files.mapValues { (name, text) ->
             val title = MarkdownMetadata.title(text)
             if (title == "Без названия") name.substringAfterLast('/').substringBeforeLast('.') else title
@@ -216,6 +219,10 @@ internal object MarkdownImport {
             val text = PhotoStore.compose("<!-- moroshka-import-path-base64: $source -->\n<!-- moroshka-keep-json-base64: $metadata -->\n\n" + lines.joinToString("\n"), noteImages.toList())
             val id = UUID.nameUUIDFromBytes(("moroshka-keep-import-v1\n" + name + "\n" + original).toByteArray(Charsets.UTF_8)).toString()
             notes.add(Note(id, text))
+        }
+        for ((name, pair) in roamFiles) {
+            val converted = RoamImport.parse(pair.first, name, pair.second)
+            notes.addAll(converted.notes); importedAssets.putAll(converted.attachments)
         }
         for ((name, data) in enexFiles) {
             val converted = EvernoteImport.parse(data.inputStream(), name)
