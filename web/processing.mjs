@@ -11,7 +11,9 @@ export function normalizeModes(value){
 const stop=new Set('это как что для или при так уже ещё еще его она они если есть был быть все всё этот этой который которые можно нужно надо более также the and for with this that are was from have not but you your can will into'.split(' '))
 function clean(text){
   return scan(stripImages(text)).prose.map(({line})=>line.trim())
-    .filter(line=>line&&!/^#{1,6}(?:\s|$)/.test(line)&&!/^(?:#[\p{L}\p{N}_-]+\s*)+$/u.test(line))
+    .filter(line=>line&&!/^#{1,6}(?:\s|$)/.test(line)&&!/^(?:#[\p{L}\p{N}_-]+\s*)+$/u.test(line)
+      &&!/^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->$/.test(line)
+      &&line!=='<!-- moroshka:completed -->'&&!/^\[Вложение: [^\]\r\n]+\]\(moroshka-asset:[0-9a-f]{64}\)$/.test(line))
     .join('\n').slice(0,32000)
 }
 function terms(text){
@@ -44,7 +46,8 @@ export function localMetadata(text){
   return {title,category,tags}
 }
 export function localSummary(text){
-  const body=clean(text)||stripImages(text).slice(0,32000)
+  const title=titleOf(text)
+  const body=clean(text)||(title==='Без названия'?'':title)
   if(!body.trim())return 'В заметке нет текста.'
   const freq=counts(body)
   return body.split(/(?<=[.!?…])\s+|\n+/u).map(s=>s.trim()).filter(Boolean).slice(0,200)

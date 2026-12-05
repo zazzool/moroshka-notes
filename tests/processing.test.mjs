@@ -81,6 +81,10 @@ test('local operations have safe defaults, deterministic extractive output, and 
   assert.equal(meta.tags.includes('ручной'),false)
   const summary=localSummary(source)
   assert.ok(summary.split('\n\n').every(s=>source.includes(s)))
+  const imported='<!-- moroshka-keep-json-base64: c2VjcmV0 -->\n\n# Название\n\nТекст заметки'
+  assert.equal(localMetadata(imported).title,'Текст заметки')
+  assert.equal(localSummary(imported),'Текст заметки')
+  assert.equal(localSummary('<!-- moroshka-keep-json-base64: c2VjcmV0 -->'),'В заметке нет текста.')
   const a={id:'a',text:'# Сон\n\nСон и режим сна'}
   const b={id:'b',text:'# Дерево\n\nСад, растения'}
   assert.deepEqual(localRank('сон',[b,a]).map(n=>n.id),['a'])

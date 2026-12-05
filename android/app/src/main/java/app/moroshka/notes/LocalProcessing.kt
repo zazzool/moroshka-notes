@@ -35,7 +35,10 @@ internal object LocalProcessing {
     private val stop=setOf("это","как","что","для","или","при","так","уже","ещё","еще","его","она","они","если","есть","был","быть","все","всё","этот","этой","который","которые","можно","нужно","надо","более","также","the","and","for","with","this","that","are","was","from","have","not","but","you","your","can","will","into")
     private fun clean(text:String)=MarkdownMetadata.proseLines(PhotoStore.strip(text)).map{it.second.trim()}
         .filter{it.isNotBlank()&&!Regex("^#{1,6}(?:\\s|$)").containsMatchIn(it)&&
-            !Regex("^(?:#[\\p{L}\\p{N}_-]+\\s*)+$").matches(it)}
+            !Regex("^(?:#[\\p{L}\\p{N}_-]+\\s*)+$").matches(it)&&
+            !Regex("^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->$").matches(it)&&
+            it!="<!-- moroshka:completed -->"&&
+            !Regex("^\\[Вложение: [^]\\r\\n]+]\\(moroshka-asset:[0-9a-f]{64}\\)$").matches(it)}
         .joinToString("\n").take(32000)
     private fun terms(text:String)=words.findAll(text.lowercase(Locale.ROOT).replace('ё','е')).map{it.value}
         .filter{it !in stop&&it.any{ch->ch.isLetter()}}.take(5000).toList()
@@ -64,7 +67,7 @@ internal object LocalProcessing {
             .put("title",title.ifBlank{"Без названия"}).put("category",category).put("tags",JSONArray(tags))
     }
     fun summary(text:String):String {
-        val body=clean(text).ifBlank{PhotoStore.strip(text).take(32000)}
+        val body=clean(text).ifBlank{MarkdownMetadata.title(text).takeUnless { it == "Без названия" }.orEmpty()}
         if(body.isBlank())return "В заметке нет текста."
         val candidates=body.split(Regex("(?<=[.!?…])\\s+|\\n+")).map{it.trim()}.filter{it.isNotBlank()}.take(200)
         val frequencies=counts(body)
