@@ -87,7 +87,7 @@ class SmokeRunner : Instrumentation() {
                 val root = activity.window.decorView
                 check(find(root) { it.tag == "homeHero" } == null)
                 check(!DocumentBackup(targetContext).ready)
-                check(find(root) { it.contentDescription == "Защита заметок после переустановки" } != null)
+                check(find(root) { it.tag == "backupProtection" } != null)
                 check(find(root) { it is Button && it.text.toString() == "Выбрать папку" } != null)
                 for (description in listOf("Поиск", "Действия библиотеки")) {
                     val icon = requireNotNull(find(root) { it is android.widget.ImageButton && it.contentDescription == description })

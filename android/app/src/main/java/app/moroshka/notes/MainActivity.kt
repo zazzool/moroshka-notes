@@ -345,7 +345,7 @@ class MainActivity : Activity() {
             val card = column().apply {
                 background = design.panel(design.surface, 12, true)
                 setPadding(dp(12), dp(10), dp(12), dp(10))
-                contentDescription = "Защита заметок после переустановки"
+                tag = "backupProtection"
             }
             card.addView(label("Сохраните копию заметок", 16f))
             card.addView(label("Подключите папку, чтобы копии оставались после удаления приложения.", 14f).apply { setTextColor(design.muted) })
