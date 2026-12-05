@@ -416,6 +416,12 @@ class SmokeRunner : Instrumentation() {
     private fun noteReadingFixture(): String {
         val source = "# Просмотр " + java.util.UUID.randomUUID() + "\n\nТекст **жирный** [[Связь]] #тема\n\nМесто записи: 0.000000, 0.000000"
         val marked = NoteState.setCompleted(source, true)
+        check(CalendarBridge.explicitTimes("Встреча 2026-03-08 12:00").size == 1)
+        check(CalendarBridge.explicitTimes("Встреча 2026-02-31 12:00").isEmpty())
+        check(CalendarBridge.explicitTimes("Встреча 2026-03-08T12:00Z").single() == java.time.Instant.parse("2026-03-08T12:00:00Z").toEpochMilli())
+        check(CalendarBridge.explicitTimes("Встреча 8 марта 2026 года, полдень").size == 1)
+        check(CalendarBridge.explicitTimes("Встреча 8 марта в 12:00").isEmpty())
+        check(CalendarBridge.explicitTimes("2026-03-08 12:00 и 2026-03-09 15:30").size == 2)
         val location = "0.000000,0.000000"
         val rendered = NotePresentation.render(source, Color.MAGENTA, mapOf(location to "Примерный адрес")) { _, _ -> }
         check("📍 Примерный адрес" in rendered && location !in rendered)
@@ -473,11 +479,66 @@ class SmokeRunner : Instrumentation() {
         return "Note-reading-and-completion-ok"
     }
 
+    private fun calendarFixture(): String {
+        val resolver = targetContext.contentResolver
+        val account = "moroshka-ci-" + java.util.UUID.randomUUID() + "@example.invalid"
+        val uri = android.provider.CalendarContract.Calendars.CONTENT_URI.buildUpon()
+            .appendQueryParameter(android.provider.CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+            .appendQueryParameter(android.provider.CalendarContract.Calendars.ACCOUNT_NAME, account)
+            .appendQueryParameter(android.provider.CalendarContract.Calendars.ACCOUNT_TYPE, "LOCAL").build()
+        val values = android.content.ContentValues().apply {
+            put(android.provider.CalendarContract.Calendars.ACCOUNT_NAME, account)
+            put(android.provider.CalendarContract.Calendars.ACCOUNT_TYPE, "LOCAL")
+            put(android.provider.CalendarContract.Calendars.NAME, "Moroshka CI")
+            put(android.provider.CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, "Moroshka CI")
+            put(android.provider.CalendarContract.Calendars.CALENDAR_COLOR, Color.MAGENTA)
+            put(android.provider.CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, android.provider.CalendarContract.Calendars.CAL_ACCESS_OWNER)
+            put(android.provider.CalendarContract.Calendars.OWNER_ACCOUNT, account)
+            put(android.provider.CalendarContract.Calendars.SYNC_EVENTS, 1)
+            put(android.provider.CalendarContract.Calendars.VISIBLE, 1)
+            put(android.provider.CalendarContract.Calendars.CALENDAR_TIME_ZONE, java.util.TimeZone.getDefault().id)
+        }
+        val calendar = requireNotNull(resolver.insert(uri, values))
+        val calendarId = android.content.ContentUris.parseId(calendar)
+        val preferences = targetContext.getSharedPreferences("calendar_selection", 0)
+        preferences.edit().putLong("calendar", calendarId).commit()
+        val title = "Calendar fixture " + java.util.UUID.randomUUID()
+        val note = Note(java.util.UUID.randomUUID().toString(), "# $title\n\n2026-03-08 12:00")
+        val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
+            .setAction(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        waitForIdleSync()
+        try {
+            runOnMainSync { CalendarBridge(activity).add(note) }
+            val deadline = android.os.SystemClock.elapsedRealtime() + 15000
+            var found = false
+            while (android.os.SystemClock.elapsedRealtime() < deadline && !found) {
+                resolver.query(android.provider.CalendarContract.Events.CONTENT_URI,
+                    arrayOf(android.provider.CalendarContract.Events.DTSTART, android.provider.CalendarContract.Events.DTEND),
+                    "${android.provider.CalendarContract.Events.CALENDAR_ID}=? AND ${android.provider.CalendarContract.Events.TITLE}=?",
+                    arrayOf(calendarId.toString(), title), null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        check(cursor.getLong(0) == CalendarBridge.explicitTimes(note.text).single())
+                        check(cursor.getLong(1) - cursor.getLong(0) == 3600000L)
+                        check(!cursor.moveToNext()); found = true
+                    }
+                }
+                if (!found) Thread.sleep(100)
+            }
+            check(found) { "Событие не появилось в календаре" }
+        } finally {
+            runOnMainSync { activity.finish() }
+            resolver.delete(uri, "${android.provider.CalendarContract.Calendars._ID}=?", arrayOf(calendarId.toString()))
+            preferences.edit().remove("calendar").commit()
+        }
+        return "Calendar-provider-insertion-ok"
+    }
+
     override fun onStart() {
         val result = runCatching {
             if (args.containsKey("installFixture")) return@runCatching installFixture()
             if (args.containsKey("designFixture")) return@runCatching designFixture()
             if (args.containsKey("noteReadingFixture")) return@runCatching noteReadingFixture()
+            if (args.containsKey("calendarFixture")) return@runCatching calendarFixture()
             if (args.containsKey("backupFixture")) return@runCatching backupFixture()
             if (args.containsKey("historyFixture")) return@runCatching historyFixture()
             if (args.containsKey("syncGateFixture")) return@runCatching syncGateFixture()

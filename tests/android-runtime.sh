@@ -91,7 +91,7 @@ for language in eng rus; do
   adbc push "$modeldir/$language.traineddata" "/data/local/tmp/moroshka-$language.traineddata"
   adbc shell chmod 644 "/data/local/tmp/moroshka-$language.traineddata"
 done
-for fixture in recoveryFixture backupFixture historyFixture incrementalFixture knowledgeFixture syncGateFixture photoFixture processingFixture designFixture noteReadingFixture default; do
+for fixture in recoveryFixture backupFixture historyFixture incrementalFixture knowledgeFixture syncGateFixture photoFixture processingFixture designFixture noteReadingFixture calendarFixture default; do
   echo "Running $fixture"
   adbc shell pm clear app.moroshka.notes.debug | grep -Fx Success
   if [[ "$fixture" == designFixture ]]; then
@@ -105,6 +105,10 @@ for fixture in recoveryFixture backupFixture historyFixture incrementalFixture k
     for language in eng rus; do
       adbc shell run-as app.moroshka.notes.debug cp "/data/local/tmp/moroshka-$language.traineddata" "files/tesseract-v1/tessdata/$language.traineddata"
     done
+  fi
+  if [[ "$fixture" == calendarFixture ]]; then
+    adbc shell pm grant app.moroshka.notes.debug android.permission.READ_CALENDAR
+    adbc shell pm grant app.moroshka.notes.debug android.permission.WRITE_CALENDAR
   fi
   if [[ "$fixture" == default ]]; then
     args=()

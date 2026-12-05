@@ -27,6 +27,7 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
     private lateinit var vault: Vault
     private val captureLocation by lazy { CaptureLocation(this) }
+    private val calendarBridge by lazy { CalendarBridge(this) }
     private lateinit var wallpaper: FrameLayout
     private lateinit var root: LinearLayout
     private val settings by lazy { getSharedPreferences("connection", MODE_PRIVATE) }
@@ -763,7 +764,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(4) })
         bar.addView(headerButton(R.drawable.icon_more, "Действия заметки") {
             flush()
-            AlertDialog.Builder(this).setItems(arrayOf("Изменить заголовок", "Теги", "Удалить связь", "Локальный граф", "Экспорт .md", "Поделиться текстом", "История на устройстве", "Предложения ИИ", "Предложения связей", "Экспорт заметки с вложениями", "Краткое содержание", "Связанные заметки", "Планы и задачи ИИ")) { _, index ->
+            AlertDialog.Builder(this).setItems(arrayOf("Изменить заголовок", "Теги", "Удалить связь", "Локальный граф", "Экспорт .md", "Поделиться текстом", "История на устройстве", "Предложения ИИ", "Предложения связей", "Экспорт заметки с вложениями", "Краткое содержание", "Связанные заметки", "Планы и задачи ИИ", "В календарь · выбрать другой")) { _, index ->
                 safely {
                     when (index) {
                         0 -> renameTitle()
@@ -789,6 +790,7 @@ class MainActivity : Activity() {
                         10 -> showSummary()
                         11 -> connections(vault.read(note.id))
                         12 -> suggestPlans()
+                        13 -> addToCalendar(vault.read(note.id), chooseCalendar = true)
                     }
                 }
             }.show()
@@ -883,14 +885,10 @@ class MainActivity : Activity() {
         root.addView(actions)
         changes(field) { dirty = true; if (!sourceMode) updateReader(); handler.removeCallbacks(autoSave); handler.postDelayed(autoSave, 350) }
     }
-    private fun addToCalendar(note: Note, eventTitle: String? = null) {
-        val event = Intent(Intent.ACTION_INSERT).setData(android.provider.CalendarContract.Events.CONTENT_URI)
-            .putExtra(android.provider.CalendarContract.Events.TITLE, eventTitle ?: note.title.takeUnless { it == "Без названия" } ?: "Заметка")
-            .putExtra(android.provider.CalendarContract.Events.DESCRIPTION, NoteState.display(PhotoStore.strip(note.text)))
-        CaptureLocation.coordinateLine.find(note.text)?.value?.removePrefix("Место записи: ")?.let {
-            event.putExtra(android.provider.CalendarContract.Events.EVENT_LOCATION, addresses[it.replace(" ", "")] ?: it)
-        }
-        startActivity(event)
+    private fun addToCalendar(note: Note, eventTitle: String? = null, dateSource: String = note.text, chooseCalendar: Boolean = false) {
+        val coordinate = CaptureLocation.coordinateLine.find(note.text)?.value?.removePrefix("Место записи: ")
+        val location = coordinate?.let { addresses[it.replace(" ", "")] ?: it }
+        calendarBridge.add(note, eventTitle, dateSource, location, chooseCalendar)
     }
     private fun resolveAddresses(text: String) {
         if (!Geocoder.isPresent()) return
@@ -937,12 +935,12 @@ class MainActivity : Activity() {
                         val item = items.getJSONObject(i)
                         (if (item.getString("kind") == "event") "Событие: " else "Задача: ") + item.getString("title") + "\n«" + item.getString("quote") + "»"
                     }
-                    AlertDialog.Builder(this).setTitle(if (reply.optBoolean("truncated")) "Предложения · первые 12 000 символов" else "Проверьте предложения")
+                    AlertDialog.Builder(this).setTitle(if (reply.optBoolean("truncated")) "Первые 12 000 символов · выберите действие" else "Событие — в календарь, задача — в заметку")
                         .setItems(labels.toTypedArray()) { _, index -> safely {
                             knowledgeUnchanged(note)
                             val item = items.getJSONObject(index)
                             val title = item.getString("title")
-                            if (item.getString("kind") == "event") addToCalendar(note, title)
+                            if (item.getString("kind") == "event") addToCalendar(note, title, item.getString("quote"))
                             else {
                                 val line = "- [ ] " + title
                                 if (note.text.lines().any { it == line }) notice("Такая задача уже есть в заметке.")
@@ -1476,6 +1474,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == CaptureLocation.REQUEST) captureLocation.permissionResult()
+        if (requestCode == CalendarBridge.REQUEST) calendarBridge.permissionResult()
         if (requestCode == 7 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) locate()
     }
     private fun locate() {
