@@ -341,6 +341,17 @@ class MainActivity : Activity() {
 
     private fun homeContent(content: LinearLayout) {
         val recent=vault.recent()
+        if (recent.isNotEmpty() && !DocumentBackup(this).ready) {
+            val card = column().apply {
+                background = design.panel(design.surface, 12, true)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                contentDescription = "Защита заметок после переустановки"
+            }
+            card.addView(label("Сохраните копию заметок", 16f))
+            card.addView(label("Подключите папку, чтобы копии оставались после удаления приложения.", 14f).apply { setTextColor(design.muted) })
+            card.addView(button("Выбрать папку") { chooseBackupFolder() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+            content.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        }
         if(recent.isEmpty()){
             content.addView(label("Здесь появятся ваши заметки. Запишите мысль или сделайте фото ниже.",16f).apply{
                 setTextColor(design.text)
@@ -609,11 +620,14 @@ class MainActivity : Activity() {
             }
         }
     }
+    private fun chooseBackupFolder() {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 4)
+    }
     private fun menu() {
         AlertDialog.Builder(this).setItems(arrayOf("Импорт .md", "Папка для сохранения", "Удалить заметки", "Подключить другое устройство", "Развернуть свой сервер", "Настроить сервер", "Сохранить архив библиотеки", "Восстановить из архива", "Корзина на устройстве", "Синхронизация", "Фон главного экрана", "Обработка заметок и OpenRouter", "Импорт ZIP / Evernote ENEX")) { _, index ->
             if (index == 0) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), 1)
-            else if (index == 1) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 4)
+            else if (index == 1) chooseBackupFolder()
             else if (index == 2) deleteNotes()
             else if (index == 3) pairDevice()
             else if (index == 4) installServer()

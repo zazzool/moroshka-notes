@@ -15,6 +15,11 @@ class DocumentBackup(private val context: Context) {
     private val resolver = context.contentResolver
     private val pattern = Regex("^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})_([0-9]{13})_[0-9a-f]{8}_([0-9a-f]{64})\\.md$")
     val configured: Boolean get() = prefs.getString("tree", null) != null
+    val ready: Boolean get() {
+        val stored = prefs.getString("tree", null) ?: return false
+        val uri = runCatching { Uri.parse(stored) }.getOrNull() ?: return false
+        return resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission && it.isWritePermission }
+    }
     private fun tree(): Uri = Uri.parse(requireNotNull(prefs.getString("tree", null)))
 
     fun connect(uri: Uri, vault: Vault) {
