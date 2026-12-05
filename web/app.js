@@ -660,7 +660,7 @@ function openCalendar(source,eventTitle,dateSource,force=false){
   const end=interval?.end??(start!==null&&!ambiguousRange?start+3600000:null)
   if(!force&&preferred&&!ambiguousRange&&start!==null&&end!==null&&times.length<=1){deliverCalendar(source,eventTitle,start,end,preferred);return}
   const startValue=start===null?'':toLocalInput(start),endValue=end===null?'':toLocalInput(end)
-  calendarPending={source,eventTitle,start,end,startValue,endValue};calendarEndEdited=ambiguousRange
+  calendarPending={source,eventTitle,start,end,startValue,endValue,duration:start!==null&&end!==null?end-start:3600000};calendarEndEdited=ambiguousRange
   $('calendar-event-title').value=eventTitle
   $('calendar-time').value=startValue
   $('calendar-end').value=endValue
@@ -1089,7 +1089,7 @@ function start() {
     showCalendarTime('start','calendar-friendly-time')
     const start=calendarTimeValue('start')
     if(!calendarEndEdited){
-      const end=start===null?null:start+3600000, value=end===null?'':toLocalInput(end)
+      const end=start===null?null:start+(calendarPending?.duration??3600000), value=end===null?'':toLocalInput(end)
       $('calendar-end').value=value
       if(calendarPending){calendarPending.end=end;calendarPending.endValue=value}
       showCalendarTime('end','calendar-friendly-end')

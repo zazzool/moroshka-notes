@@ -120,6 +120,10 @@ def calendar_and_plans_check(origin, browser):
     # Google opens a prefilled form, and only the user can save the event there.
     context.route("https://calendar.google.com/**", lambda route: route.fulfill(status=200, content_type="text/html", body="<title>Calendar fixture</title>"))
     page.locator("#calendar-choose").click()
+    page.locator("#calendar-time").fill("2026-03-08T13:00")
+    assert page.locator("#calendar-end").input_value().endswith("T14:30")
+    page.locator("#calendar-time").fill("2026-03-08T12:00")
+    assert page.locator("#calendar-end").input_value().endswith("T13:30")
     page.locator("#calendar-end").fill("2026-03-08T14:15")
     page.get_by_label("Календарь", exact=True).select_option("google")
     with page.expect_popup() as popup_info:
