@@ -7,11 +7,13 @@ import {createHash,randomUUID} from 'node:crypto'
 import {application} from '../server/app.mjs'
 import {attachmentDeclaration,attachmentRefs} from '../web/attachment-format.mjs'
 import {encodeArchive,decodeArchiveBundle} from '../web/backup.mjs'
+import {feedContent} from '../web/media-format.mjs'
 
 const bytes=Buffer.from('synthetic attachment content'), id=createHash('sha256').update(bytes).digest('hex')
 const text='# Заметка\n\n'+attachmentDeclaration(id,'тест.pdf')
 test('attachment archives preserve verified bytes and reject missing or corrupted files',async()=>{
   assert.deepEqual(attachmentRefs('```\n'+text+'\n```'),[])
+  assert.equal(feedContent(text).body,'📎 тест.pdf')
   const note={id:randomUUID(),text}
   await assert.rejects(encodeArchive([note]),/отсутствует вложение/)
   const raw=await encodeArchive([note],null,async()=>bytes)

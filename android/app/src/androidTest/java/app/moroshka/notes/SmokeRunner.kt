@@ -477,6 +477,8 @@ class SmokeRunner : Instrumentation() {
         check("[[Два|Псевдоним]]" in imported.notes.single { it.title == "Один" }.text)
         check(imported.images.size == 1 && PhotoStore.refs(imported.notes.single { it.title == "Один" }.text).single() in imported.images)
         val attachmentRef = AttachmentStore.refs(imported.notes.single { it.title == "Один" }.text).single()
+        val attachmentPreview = PhotoStore.preview(AttachmentStore.declaration(attachmentRef.id, attachmentRef.name))
+        check(attachmentPreview == "📎 file.pdf" && attachmentRef.id !in attachmentPreview)
         check(attachmentRef.name == "file.pdf" && imported.attachments[attachmentRef.id]!!.contentEquals("synthetic pdf".toByteArray()))
         val attachmentArchive = BackupArchive.encode(imported.notes, { imported.images[it] }, { imported.attachments[it] })
         check(BackupArchive.decodeBundle(attachmentArchive).attachments[attachmentRef.id]!!.contentEquals("synthetic pdf".toByteArray()))
