@@ -67,6 +67,27 @@ def backup_check(origin, browser):
     first.close()
 
 
+def attachment_export_check(origin, browser):
+    import base64
+    context = browser.new_context(accept_downloads=True)
+    page = context.new_page()
+    page.goto(origin)
+    asset_id = page.evaluate("""async () => {
+      const {saveAttachment} = await import('/attachment-store.mjs');
+      return saveAttachment(new TextEncoder().encode('synthetic file'));
+    }""")
+    page.get_by_role("button", name="Создать заметку").click()
+    page.get_by_label("Markdown").fill("# Вложение\n\n[Вложение: файл.pdf](moroshka-asset:" + asset_id + ")")
+    expect(page.locator("#export")).to_have_text("Экспорт с вложениями")
+    with page.expect_download() as downloaded:
+        page.locator("#export").click()
+    archive = json.loads(downloaded.value.path().read_bytes())
+    assert archive["version"] == 3 and len(archive["notes"]) == 1
+    assert archive["attachments"][0]["id"] == asset_id
+    assert base64.b64decode(archive["attachments"][0]["data"]) == b"synthetic file"
+    context.close()
+
+
 def history_check(origin, browser):
     ctx = browser.new_context()
     page = ctx.new_page()
@@ -516,6 +537,7 @@ def check(origin, directory):
         assert preview.evaluate("document.fonts.load('16px Manrope').then(fs => fs.length > 0 && fs.every(f => f.status === 'loaded'))")
         design.close()
         backup_check(origin, browser)
+        attachment_export_check(origin, browser)
         first, second = browser.new_context(), browser.new_context(viewport={"width": 390, "height": 840})
         a, b = first.new_page(), second.new_page()
         a.goto(origin)

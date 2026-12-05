@@ -91,7 +91,7 @@ function render() {
   $('capture').hidden = false
   $('recognize-photo').hidden = !selected || !imageRefs(notes.get(selected).text).length
   if(selected) $('complete-note').textContent = isCompleted(notes.get(selected).text) ? 'Вернуть в работу' : 'Готово'
-  if (selected) $('export').textContent = imageRefs(notes.get(selected).text).length ? 'Экспорт с фото' : 'Скачать .md'
+  if (selected) $('export').textContent = imageRefs(notes.get(selected).text).length || attachmentRefs(notes.get(selected).text).length ? 'Экспорт с вложениями' : 'Скачать .md'
   const list = $('items'); list.replaceChildren()
   const q = norm($('search').value)
   let count = 0
@@ -975,7 +975,7 @@ function start() {
       const n=notes.get(selected)
       if(!n)return
       const name=title(n).replace(/[^\p{L}\p{N} _-]/gu,'_').slice(0,100)||'Moroshka-note'
-      if(imageRefs(n.text).length){
+      if(imageRefs(n.text).length || attachmentRefs(n.text).length){
         await archiveOperation(async()=>downloadArchive(await encodeArchive([n],getImage,getAttachment),name+'.moroshka.json'))
         return
       }

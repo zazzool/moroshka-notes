@@ -783,12 +783,27 @@ class MainActivity : Activity() {
                         2 -> removeLink()
                         3 -> showLocalGraph(vault.read(note.id))
                         4 -> {
-                            exportId = note.id
-                            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/markdown")
-                                .putExtra(Intent.EXTRA_TITLE, vault.read(note.id).title.replace('/', '_') + ".md"), 2)
+                            val fresh = vault.read(note.id)
+                            fun markdownExport() {
+                                exportId = note.id
+                                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/markdown")
+                                    .putExtra(Intent.EXTRA_TITLE, fresh.title.replace('/', '_') + ".md"), 2)
+                            }
+                            if (PhotoStore.refs(fresh.text).isNotEmpty() || AttachmentStore.refs(fresh.text).isNotEmpty()) {
+                                AlertDialog.Builder(this).setTitle("В заметке есть вложения")
+                                    .setMessage("В файл Markdown попадут только ссылки. Чтобы сохранить фотографии и другие файлы вместе с заметкой, выберите архив.")
+                                    .setNegativeButton("Отмена", null)
+                                    .setNeutralButton("Только .md") { _, _ -> safely { markdownExport() } }
+                                    .setPositiveButton("С вложениями") { _, _ -> safely {
+                                        exportId = note.id
+                                        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
+                                            .addCategory(Intent.CATEGORY_OPENABLE)
+                                            .putExtra(Intent.EXTRA_TITLE, fresh.title.replace('/', '_').take(100) + ".moroshka.json"), 10)
+                                    } }.show()
+                            } else markdownExport()
                         }
                         5 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_TEXT, editor?.text.toString()), "Поделиться заметкой"))
+                            .putExtra(Intent.EXTRA_TEXT, CalendarBridge.eventDescription(vault.read(note.id).text)), "Поделиться заметкой"))
                         6 -> showVersions(note.id)
                         7 -> showAiSuggestions()
                         8 -> showSemanticLinks()
