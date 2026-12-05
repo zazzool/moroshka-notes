@@ -49,7 +49,7 @@ jobs:
           set -euo pipefail
           log="$RUNNER_TEMP/moroshka-gradle.log"
           for attempt in 1 2 3; do
-            if ./gradlew --max-workers=2 :app:assembleDebug :app:assembleRelease :app:assemblePreview :app:assemblePreviewNewKey :app:assembleDebugAndroidTest 2>&1 | tee "$log"; then
+            if ./gradlew --max-workers=2 -Dorg.gradle.jvmargs="-Xmx2048m -Dfile.encoding=UTF-8" :app:assembleDebug :app:assembleRelease :app:assemblePreview :app:assemblePreviewNewKey :app:assembleDebugAndroidTest 2>&1 | tee "$log"; then
               exit 0
             fi
             if [[ "$attempt" == 3 ]] || ! grep -Eqi 'Received status code (429|502|503|504)|Read timed out|Connection timed out|Connection reset' "$log"; then
