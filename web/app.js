@@ -1,7 +1,7 @@
 import { encodeArchive, decodeArchiveBundle, planRestore, maxArchiveBytes } from '/backup.mjs'
 import { pullSnapshot } from '/sync-pull.mjs'
 import { applyProposal, appendLink, categoryLabels, validatePlans, appendSuggestedTask } from '/knowledge.mjs'
-import { explicitTimes, calendarDescription, makeIcs, googleCalendarUrl, toLocalInput, fromLocalInput } from '/calendar.mjs'
+import { explicitTimes, explicitIntervals, timeRangeCount, calendarDescription, makeIcs, googleCalendarUrl, toLocalInput, fromLocalInput } from '/calendar.mjs'
 import { titleOf, linksOf, tagsOf, scan } from '/markdown.mjs'
 import { imageRefs, appendImage, stripImages, composeImages, feedContent, isCompleted, setCompleted } from '/media-format.mjs'
 import { getImage, saveImage, importPhoto, pullImages, pushImages } from '/media-store.mjs'
@@ -608,13 +608,13 @@ async function semanticDialog(){
   try{await refresh()}catch(e){if(d.active())d.status(e.message)}
 }
 const calendarPreference='moroshka.calendar.destination.v1'
-let calendarPending=null
+let calendarPending=null, calendarEndEdited=false
 function savedCalendar(){
   try{const value=localStorage.getItem(calendarPreference);return ['ics','google'].includes(value)?value:null}catch{return null}
 }
-function deliverCalendar(source,eventTitle,start,provider){
+function deliverCalendar(source,eventTitle,start,end,provider){
   currentPinned(source,true)
-  const data={title:eventTitle,description:calendarDescription(source.text),start}
+  const data={title:eventTitle,description:calendarDescription(source.text),start,end}
   if(provider==='google'){
     const link=document.createElement('a');link.href=googleCalendarUrl(data);link.target='_blank';link.rel='noopener noreferrer'
     document.body.append(link);try{link.click()}finally{link.remove()}
@@ -627,24 +627,33 @@ function deliverCalendar(source,eventTitle,start,provider){
     $('saved').textContent='Файл скачан · импортируйте его в календарь'
   }else throw Error('Выберите календарь')
 }
-function showCalendarTime(){
-  const timestamp=fromLocalInput($('calendar-time').value)
-  $('calendar-friendly-time').textContent=timestamp===null?'':new Intl.DateTimeFormat('ru-RU',
+function showCalendarTime(input,output){
+  const timestamp=fromLocalInput($(input).value)
+  $(output).textContent=timestamp===null?'':new Intl.DateTimeFormat('ru-RU',
     {day:'numeric',month:'long',year:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(timestamp))
+}
+function showCalendarDestination(){
+  $('calendar-status').textContent=$('calendar-provider').value==='google'?'Сохраните событие в Google Календаре.':'Импортируйте файл в выбранный календарь.'
 }
 function openCalendar(source,eventTitle,dateSource,force=false){
   currentPinned(source,true)
   // The automatically generated note heading is the capture date, not an event date.
   const withoutCaptureTitle=dateSource.replace(/^# \d{1,2} [^\n]+? \d{4} года, (?:ночь|утро|полдень|день|вечер) · \d{2}:\d{2}\r?$/gmu,'')
-  const times=explicitTimes(withoutCaptureTitle), preferred=savedCalendar()
-  if(!force&&preferred&&times.length===1){deliverCalendar(source,eventTitle,times[0],preferred);return}
-  calendarPending={source,eventTitle}
+  const times=explicitTimes(withoutCaptureTitle), intervals=explicitIntervals(withoutCaptureTitle), preferred=savedCalendar()
+  const ranges=timeRangeCount(withoutCaptureTitle)
+  const interval=ranges===1&&intervals.length===1&&times.every(value=>value===intervals[0].start)?intervals[0]:null
+  const ambiguousRange=ranges>0&&!interval
+  const start=interval?.start??(times.length===1?times[0]:null)
+  const end=interval?.end??(start!==null&&!ambiguousRange?start+3600000:null)
+  if(!force&&preferred&&start!==null&&end!==null&&times.length<=1){deliverCalendar(source,eventTitle,start,end,preferred);return}
+  calendarPending={source,eventTitle};calendarEndEdited=ambiguousRange
   $('calendar-event-title').value=eventTitle
-  $('calendar-time').value=times.length===1?toLocalInput(times[0]):''
-  showCalendarTime()
+  $('calendar-time').value=start===null?'':toLocalInput(start)
+  $('calendar-end').value=end===null?'':toLocalInput(end)
+  showCalendarTime('calendar-time','calendar-friendly-time');showCalendarTime('calendar-end','calendar-friendly-end')
   $('calendar-provider').value=preferred||'ics'
-  $('calendar-hint').textContent=times.length>1?'В заметке несколько дат. Выберите время события.':'Укажите время и способ добавления. Событие займёт один час.'
-  $('calendar-status').textContent='Файл нужно импортировать в выбранный календарь; Google откроет форму для сохранения.'
+  $('calendar-hint').textContent=ambiguousRange?'Уточните начало и окончание события.':times.length>1?'В заметке несколько дат. Уточните время.':interval?'Проверьте время события.':'Если окончание не указано, выбран один час.'
+  showCalendarDestination()
   $('calendar-dialog').showModal()
 }
 async function suggestPlans(){
@@ -1062,7 +1071,13 @@ function start() {
   $('processing-settings').onclick=processingSettings
   $('calendar-add').onclick = () => { try { persistEditor(); const n=notes.get(selected); if(n)openCalendar({...n},title(n),n.text) } catch(error) { report(error) } }
   $('calendar-choose').onclick = () => { try { persistEditor(); const n=notes.get(selected); if(n)openCalendar({...n},title(n),n.text,true) } catch(error) { report(error) } }
-  $('calendar-time').oninput = showCalendarTime
+  $('calendar-time').oninput = () => {
+    showCalendarTime('calendar-time','calendar-friendly-time')
+    const start=fromLocalInput($('calendar-time').value)
+    if(!calendarEndEdited){$('calendar-end').value=start===null?'':toLocalInput(start+3600000);showCalendarTime('calendar-end','calendar-friendly-end')}
+  }
+  $('calendar-end').oninput = () => { calendarEndEdited=true;showCalendarTime('calendar-end','calendar-friendly-end') }
+  $('calendar-provider').onchange = showCalendarDestination
   $('calendar-cancel').onclick = () => $('calendar-dialog').close()
   $('calendar-dialog').addEventListener('close',()=>{calendarPending=null})
   $('calendar-confirm').onclick = () => {
@@ -1070,9 +1085,11 @@ function start() {
       const pending=calendarPending;if(!pending)return
       const start=fromLocalInput($('calendar-time').value)
       if(start===null)throw Error('Укажите существующие дату и время события.')
+      const end=fromLocalInput($('calendar-end').value)
+      if(end===null||end<=start)throw Error('Укажите окончание позже начала события.')
       const provider=$('calendar-provider').value, eventTitle=$('calendar-event-title').value.trim()
       if(!eventTitle)throw Error('Введите название события.')
-      deliverCalendar(pending.source,eventTitle,start,provider)
+      deliverCalendar(pending.source,eventTitle,start,end,provider)
       try{localStorage.setItem(calendarPreference,provider)}catch{}
       $('calendar-dialog').close()
     }catch(error){$('calendar-status').textContent=error.message}

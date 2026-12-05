@@ -53,11 +53,12 @@
 <p id="knowledge-status" role="status"></p><div id="knowledge-body"></div>
 <form method="dialog"><div class="row"><button>Закрыть</button></div></form></dialog>
 <dialog id="calendar-dialog" aria-labelledby="calendar-title"><h2 id="calendar-title">В календарь</h2>
-<p id="calendar-hint">Выберите время и способ добавления. Событие займёт один час.</p>
+<p id="calendar-hint">Проверьте время и выберите способ добавления.</p>
 <label for="calendar-event-title">Название события</label><input id="calendar-event-title" type="text" maxlength="512" required>
-<label for="calendar-time">Дата и время события</label><input id="calendar-time" type="datetime-local" required><p id="calendar-friendly-time" aria-live="polite"></p>
+<label for="calendar-time">Начало · местное время</label><input id="calendar-time" type="datetime-local" required><p id="calendar-friendly-time" aria-live="polite"></p>
+<label for="calendar-end">Окончание · местное время</label><input id="calendar-end" type="datetime-local" required><p id="calendar-friendly-end" aria-live="polite"></p>
 <label for="calendar-provider">Календарь</label><select id="calendar-provider"><option value="ics">Файл .ics · Яндекс, Nextcloud и другие</option><option value="google">Google Календарь</option></select>
-<p id="calendar-status" role="status">Файл нужно импортировать в выбранный календарь; Google откроет форму для сохранения.</p>
+<p id="calendar-status" role="status">Импортируйте файл в выбранный календарь.</p>
 <div class="row"><button id="calendar-cancel">Отмена</button><button id="calendar-confirm" class="primary">Продолжить</button></div></dialog>
 <dialog id="message"><h2 id="msgTitle"></h2><p id="msgText"></p><form method="dialog"><button>Закрыть</button></form></dialog>
 </body></html>

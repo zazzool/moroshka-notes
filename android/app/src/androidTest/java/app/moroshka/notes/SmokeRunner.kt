@@ -438,6 +438,13 @@ class SmokeRunner : Instrumentation() {
         check(CalendarBridge.explicitTimes("Встреча 8 марта 2026 года, полдень").size == 1)
         check(CalendarBridge.explicitTimes("Встреча 8 марта в 12:00").isEmpty())
         check(CalendarBridge.explicitTimes("2026-03-08 12:00 и 2026-03-09 15:30").size == 2)
+        val interval = CalendarBridge.explicitIntervals("Встреча 2026-03-08 12:00–13:30").single()
+        check(interval.end - interval.start == 5400000L)
+        check(CalendarBridge.explicitIntervals("8 марта 2026 года, 12:00 до 13:30").single() == interval)
+        check(CalendarBridge.explicitIntervals("2026-03-08 23:00–01:00").isEmpty())
+        check(CalendarBridge.timeRangeCount("2026-03-08T12:00-03:00") == 0)
+        check(CalendarBridge.timeRangeCount("2026-03-08T12:00Z–2026-03-08T13:30Z") == 1)
+        check(CalendarBridge.timeRangeCount("`12:00–13:30`") == 0)
         val planNote = Note(java.util.UUID.randomUUID().toString(), "# План\n\nПозвонить врачу")
         fun planReply(quote: String, revision: String = KnowledgeApi.revision(planNote.text)) = org.json.JSONObject()
             .put("id", planNote.id).put("revision", revision)
@@ -596,17 +603,19 @@ class SmokeRunner : Instrumentation() {
         val preferences = targetContext.getSharedPreferences("calendar_selection", 0)
         preferences.edit().putLong("calendar", calendarId).commit()
         val title = "Calendar fixture " + java.util.UUID.randomUUID()
-        val note = Note(java.util.UUID.randomUUID().toString(), "# $title\n\n2026-03-08 12:00")
+        val note = Note(java.util.UUID.randomUUID().toString(), "# $title\n\n2026-03-08 12:00–13:30")
         val metadata = "<!-- moroshka-keep-json-base64: c2VjcmV0 -->"
         val cleanNote = Note(note.id, metadata + "\n\n" + note.text + "\n\n```\n" + metadata + "\n```")
         val fallback = CalendarBridge.handoffIntent(cleanNote, title, note.text, "Тестовое место")
         val expected = CalendarBridge.explicitTimes(note.text).single()
         check(fallback.getLongExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, -1) == expected)
-        check(fallback.getLongExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, -1) == expected + 3600000L)
+        check(fallback.getLongExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, -1) == expected + 5400000L)
         check(fallback.getStringExtra(android.provider.CalendarContract.Events.EVENT_LOCATION) == "Тестовое место")
         check(fallback.getStringExtra(android.provider.CalendarContract.Events.DESCRIPTION)!!.count { it == '<' } == 1)
         val ambiguous = CalendarBridge.handoffIntent(note, title, "2026-03-08 12:00 и 2026-03-09 15:30", null)
         check(!ambiguous.hasExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME))
+        val ambiguousRange = CalendarBridge.handoffIntent(note, title, "2026-03-08 23:00–01:00", null)
+        check(!ambiguousRange.hasExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME))
         val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
             .setAction(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         waitForIdleSync()
@@ -622,7 +631,7 @@ class SmokeRunner : Instrumentation() {
                     arrayOf(calendarId.toString(), title), null)?.use { cursor ->
                     if (cursor.moveToFirst()) {
                         check(cursor.getLong(0) == CalendarBridge.explicitTimes(note.text).single())
-                        check(cursor.getLong(1) - cursor.getLong(0) == 3600000L)
+                        check(cursor.getLong(1) - cursor.getLong(0) == 5400000L)
                         check(!cursor.moveToNext()); found = true
                     }
                 }

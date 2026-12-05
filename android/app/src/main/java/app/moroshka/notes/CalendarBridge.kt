@@ -24,6 +24,40 @@ internal class CalendarBridge(private val activity: Activity) {
         private val offsetTime = Regex("(?<![0-9])\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})(?![0-9])")
         private val russian = Regex("(?<![0-9])(\\d{1,2})\\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\\s+(\\d{4})(?:\\s+года)?\\s*(?:,|в)\\s*(полдень|\\d{1,2}:\\d{2})(?![0-9:+Zz-])(?!\\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\\b)", RegexOption.IGNORE_CASE)
         private val months = listOf("января","февраля","марта","апреля","мая","июня","июля","августа","сентября","октября","ноября","декабря")
+        data class Interval(val start: Long, val end: Long)
+        private val numericInterval = Regex("""(?<![0-9])(\d{4}-\d{2}-\d{2}|\d{2}\.\d{2}\.\d{4})[ T](\d{2}):(\d{2})(?:\s*[–—]\s*|\s+-\s*|\s+до\s+)(\d{2}):(\d{2})(?![0-9:+Zz-])(?!\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\b)""", RegexOption.IGNORE_CASE)
+        private val russianInterval = Regex("""(?<![0-9])(\d{1,2})\s+(января|февраля|марта|апреля|мая|июня|июля|августа|сентября|октября|ноября|декабря)\s+(\d{4})(?:\s+года)?\s*(?:,|в)\s*(\d{1,2}):(\d{2})(?:\s*[–—]\s*|\s+-\s*|\s+до\s+)(\d{1,2}):(\d{2})(?![0-9:+Zz-])(?!\s*(?:UTC|GMT|MSK|PST|PDT|EST|EDT|CET|CEST|EET|EEST)\b)""", RegexOption.IGNORE_CASE)
+        private fun dateSource(text: String) = MarkdownMetadata.proseLines(text).joinToString("\n") { (_, line) -> MarkdownMetadata.outsideInlineCode(line) }
+        fun explicitIntervals(text: String): List<Interval> {
+            val source = dateSource(text); val result = mutableListOf<Interval>()
+            fun add(start: Long?, end: Long?) { if (start != null && end != null && end > start) result.add(Interval(start, end)) }
+            for (m in numericInterval.findAll(source)) {
+                val format = if ('-' in m.groupValues[1]) "yyyy-MM-dd HH:mm" else "dd.MM.yyyy HH:mm"
+                fun parse(hour: String, minute: String) = runCatching { SimpleDateFormat(format, Locale.ROOT).apply { isLenient = false }.parse(m.groupValues[1] + " " + hour + ":" + minute)?.time }.getOrNull()
+                add(parse(m.groupValues[2], m.groupValues[3]), parse(m.groupValues[4], m.groupValues[5]))
+            }
+            for (m in russianInterval.findAll(source)) {
+                fun parse(hour: String, minute: String) = runCatching {
+                    Calendar.getInstance().apply {
+                        clear(); isLenient = false
+                        set(m.groupValues[3].toInt(), months.indexOf(m.groupValues[2].lowercase(Locale.ROOT)), m.groupValues[1].toInt(), hour.toInt(), minute.toInt(), 0)
+                    }.timeInMillis
+                }.getOrNull()
+                add(parse(m.groupValues[4], m.groupValues[5]), parse(m.groupValues[6], m.groupValues[7]))
+            }
+            return result.distinct().take(11)
+        }
+        fun timeRangeCount(text: String): Int {
+            val source = dateSource(text)
+            val full = Regex("""(?<!\d)\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?(?:\s*[–—]\s*|\s+-\s*|\s+до\s+)\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:\d{2})?""", RegexOption.IGNORE_CASE)
+            val fullCount = full.findAll(source).take(2).count()
+            val remaining = source.replace(full, " ").replace(Regex("""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?[+-]\d{2}:\d{2}"""), " ")
+            return minOf(2, fullCount + Regex("""(?<!\d)\d{1,2}:\d{2}\s*(?:[-–—]|до)\s*\d{1,2}:\d{2}(?!\d)""", RegexOption.IGNORE_CASE).findAll(remaining).take(2).count())
+        }
+        private fun interval(text: String, times: List<Long>): Interval? {
+            val value = explicitIntervals(text).singleOrNull() ?: return null
+            return value.takeIf { timeRangeCount(text) == 1 && times.all { time -> time == it.start } }
+        }
         private val importedMetadata = Regex("^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->\\r?$")
         /** Keep user Markdown, but do not leak internal import metadata to calendar services. */
         fun eventDescription(text: String): String {
@@ -37,9 +71,11 @@ internal class CalendarBridge(private val activity: Activity) {
             val intent = Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
                 .putExtra(CalendarContract.Events.TITLE, title)
                 .putExtra(CalendarContract.Events.DESCRIPTION, eventDescription(note.text))
-            val start = explicitTimes(dateSource).singleOrNull()
+            val times = explicitTimes(dateSource)
+            val range = interval(dateSource, times)
+            val start = range?.start ?: if (timeRangeCount(dateSource) == 0) times.singleOrNull() else null
             if (start != null) {
-                val end = runCatching { Math.addExact(start, 60 * 60 * 1000L) }.getOrNull()
+                val end = range?.end ?: runCatching { Math.addExact(start, 60 * 60 * 1000L) }.getOrNull()
                 if (end != null) {
                     intent.putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, start)
                     intent.putExtra(CalendarContract.EXTRA_EVENT_END_TIME, end)
@@ -49,7 +85,7 @@ internal class CalendarBridge(private val activity: Activity) {
             return intent
         }
         fun explicitTimes(text: String): List<Long> {
-            val source = MarkdownMetadata.proseLines(text).joinToString("\n") { (_, line) -> MarkdownMetadata.outsideInlineCode(line) }
+            val source = dateSource(text)
             val result = mutableListOf<Long>()
             for (m in timestamp.findAll(source)) {
                 val format = if ('-' in m.groupValues[1]) "yyyy-MM-dd HH:mm" else "dd.MM.yyyy HH:mm"
@@ -81,7 +117,7 @@ internal class CalendarBridge(private val activity: Activity) {
         if (inserting) return
         pending = Pending(note, title ?: note.title.takeUnless { it == "Без названия" } ?: "Заметка", dateSource, location, choose)
         if (allowed()) proceed() else AlertDialog.Builder(activity).setTitle("Добавить в календарь")
-            .setMessage("Выберите доступный для записи календарь один раз. Android предоставит доступ только после вашего разрешения; синхронизацией с Google, Яндексом, Nextcloud или другим сервисом управляет приложение этого календаря. Для указанного в заметке времени продолжительность события по умолчанию — один час.")
+            .setMessage("Выберите доступный для записи календарь один раз. Android предоставит доступ только после вашего разрешения; синхронизацией с Google, Яндексом, Nextcloud или другим сервисом управляет приложение этого календаря. Если окончание не указано, продолжительность по умолчанию — один час.")
             .setNegativeButton("Открыть календарь") { _, _ -> handoff() }
             .setPositiveButton("Разрешить") { _, _ -> activity.requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR), REQUEST) }
             .setOnCancelListener { pending = null }.show()
@@ -131,62 +167,82 @@ internal class CalendarBridge(private val activity: Activity) {
     }
     private fun chooseTime(calendar: Choice, p: Pending) {
         val times = explicitTimes(p.dateSource)
+        val range = interval(p.dateSource, times)
+        if (range != null) { insert(calendar, p, range.start, range.end); return }
+        if (timeRangeCount(p.dateSource) > 0) { pickTime(calendar, p, true, times.singleOrNull()); return }
         when (times.size) {
-            1 -> insert(calendar, p, times.first())
+            1 -> insert(calendar, p, times.first(), Math.addExact(times.first(), 3600000L))
             in 2..10 -> {
                 val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
                 AlertDialog.Builder(activity).setTitle("Выберите время события")
-                    .setItems(times.map { format.format(java.util.Date(it)) }.toTypedArray()) { _, index -> insert(calendar, p, times[index]) }
+                    .setItems(times.map { format.format(java.util.Date(it)) }.toTypedArray()) { _, index -> insert(calendar, p, times[index], Math.addExact(times[index], 3600000L)) }
                     .setNegativeButton("Другое время") { _, _ -> pickTime(calendar, p) }.show()
             }
             else -> pickTime(calendar, p)
         }
     }
-    private fun pickTime(calendar: Choice, p: Pending) {
-        val value = Calendar.getInstance()
+    private fun pickTime(calendar: Choice, p: Pending, askEnd: Boolean = false, initial: Long? = null) {
+        val value = Calendar.getInstance().apply { if (initial != null) timeInMillis = initial }
         DatePickerDialog(activity, { _, year, month, day ->
             TimePickerDialog(activity, { _, hour, minute ->
                 val selected = Calendar.getInstance().apply { isLenient = false; set(year, month, day, hour, minute, 0); set(Calendar.MILLISECOND, 0) }
-                try { insert(calendar, p, selected.timeInMillis) } catch (_: IllegalArgumentException) { show("Это местное время недоступно. Выберите другое.") }
+                try {
+                    val start = selected.timeInMillis
+                    if (askEnd) pickEnd(calendar, p, start) else insert(calendar, p, start, Math.addExact(start, 3600000L))
+                } catch (_: IllegalArgumentException) { show("Это местное время недоступно. Выберите другое.") }
             }, value.get(Calendar.HOUR_OF_DAY), value.get(Calendar.MINUTE), true).show()
         }, value.get(Calendar.YEAR), value.get(Calendar.MONTH), value.get(Calendar.DAY_OF_MONTH)).show()
     }
+    private fun pickEnd(calendar: Choice, p: Pending, start: Long) {
+        val value = Calendar.getInstance().apply { timeInMillis = Math.addExact(start, 3600000L) }
+        DatePickerDialog(activity, { _, year, month, day ->
+            TimePickerDialog(activity, { _, hour, minute ->
+                val selected = Calendar.getInstance().apply { isLenient = false; set(year, month, day, hour, minute, 0); set(Calendar.MILLISECOND, 0) }
+                val end = runCatching { selected.timeInMillis }.getOrNull()
+                if (end == null || end <= start) {
+                    AlertDialog.Builder(activity).setMessage("Окончание должно быть позже начала события.")
+                        .setNegativeButton("Отмена") { _, _ -> pending = null }
+                        .setPositiveButton("Выбрать") { _, _ -> pickEnd(calendar, p, start) }.show()
+                } else insert(calendar, p, start, end)
+            }, value.get(Calendar.HOUR_OF_DAY), value.get(Calendar.MINUTE), true).apply { setTitle("Окончание события") }.show()
+        }, value.get(Calendar.YEAR), value.get(Calendar.MONTH), value.get(Calendar.DAY_OF_MONTH)).apply { setTitle("Дата окончания") }.show()
+    }
     private data class Insertion(val uri: android.net.Uri, val duplicate: Boolean, val remembered: Boolean)
-    private fun eventKey(calendar: Choice, p: Pending, start: Long): String = "event:" +
-        KnowledgeApi.revision("moroshka-calendar-v1\n" + calendar.id + "\n" + p.note.id + "\n" + p.title + "\n" + start)
+    private fun eventKey(calendar: Choice, p: Pending, start: Long, end: Long): String = "event:" +
+        KnowledgeApi.revision("moroshka-calendar-v1\n" + calendar.id + "\n" + p.note.id + "\n" + p.title + "\n" + start + "\n" + end)
 
     /** Query the calendar, not just preferences: an event may have been deleted or edited. */
-    private fun existingEvent(calendar: Choice, p: Pending, start: Long): android.net.Uri? {
-        val id = prefs.getLong(eventKey(calendar, p, start), -1L)
+    private fun existingEvent(calendar: Choice, p: Pending, start: Long, end: Long): android.net.Uri? {
+        val id = prefs.getLong(eventKey(calendar, p, start, end), -1L)
         if (id < 0) return null
         val uri = android.content.ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id)
         val columns = arrayOf(CalendarContract.Events.CALENDAR_ID, CalendarContract.Events.TITLE,
-            CalendarContract.Events.DTSTART, CalendarContract.Events.DELETED)
+            CalendarContract.Events.DTSTART, CalendarContract.Events.DTEND, CalendarContract.Events.DELETED)
         val cursor = requireNotNull(activity.contentResolver.query(uri, columns, null, null, null)) { "Не удалось проверить событие в календаре" }
         return cursor.use {
             if (it.moveToFirst() && it.getLong(0) == calendar.id && it.getString(1) == p.title &&
-                it.getLong(2) == start && it.getInt(3) == 0) uri else null
+                it.getLong(2) == start && it.getLong(3) == end && it.getInt(4) == 0) uri else null
         }
     }
-    private fun insert(calendar: Choice, p: Pending, start: Long, allowDuplicate: Boolean = false) {
+    private fun insert(calendar: Choice, p: Pending, start: Long, end: Long, allowDuplicate: Boolean = false) {
         if (inserting) return
         inserting = true
         Thread {
             val result = runCatching {
-                val previous = if (allowDuplicate) null else existingEvent(calendar, p, start)
+                val previous = if (allowDuplicate) null else existingEvent(calendar, p, start, end)
                 if (previous != null) return@runCatching Insertion(previous, true, true)
                 val values = ContentValues().apply {
                     put(CalendarContract.Events.CALENDAR_ID, calendar.id)
                     put(CalendarContract.Events.TITLE, p.title)
                     put(CalendarContract.Events.DESCRIPTION, eventDescription(p.note.text))
                     put(CalendarContract.Events.DTSTART, start)
-                    put(CalendarContract.Events.DTEND, Math.addExact(start, 60 * 60 * 1000L))
+                    put(CalendarContract.Events.DTEND, end)
                     put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
                     p.location?.let { put(CalendarContract.Events.EVENT_LOCATION, it) }
                 }
                 val uri = requireNotNull(activity.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)) { "Календарь не сохранил событие" }
                 val id = runCatching { android.content.ContentUris.parseId(uri) }.getOrNull()
-                val remembered = id != null && id >= 0 && prefs.edit().putLong(eventKey(calendar, p, start), id).commit()
+                val remembered = id != null && id >= 0 && prefs.edit().putLong(eventKey(calendar, p, start, end), id).commit()
                 Insertion(uri, false, remembered)
             }
             activity.runOnUiThread {
@@ -196,13 +252,15 @@ internal class CalendarBridge(private val activity: Activity) {
                         AlertDialog.Builder(activity).setTitle("Событие уже создано")
                             .setMessage("Эта заметка уже добавлена в выбранный календарь на то же время.")
                             .setNegativeButton("Закрыть", null)
-                            .setNeutralButton("Добавить ещё") { _, _ -> insert(calendar, p, start, true) }
+                            .setNeutralButton("Добавить ещё") { _, _ -> insert(calendar, p, start, end, true) }
                             .setPositiveButton("Открыть") { _, _ ->
                                 try { activity.startActivity(Intent(Intent.ACTION_VIEW).setData(outcome.uri)) }
                                 catch (_: Exception) { show("Не удалось открыть событие в приложении календаря") }
                             }.show()
                     } else {
-                        val message = if (outcome.remembered) "Сохранено в календарь на устройстве на 1 час; синхронизация зависит от сервиса"
+                        val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT)
+                        val whenText = format.format(java.util.Date(start)) + " — " + format.format(java.util.Date(end))
+                        val message = if (outcome.remembered) "В календаре: $whenText. Синхронизация зависит от сервиса."
                             else "Событие сохранено, но повторное нажатие может создать копию"
                         android.widget.Toast.makeText(activity, message, android.widget.Toast.LENGTH_LONG).show()
                     }

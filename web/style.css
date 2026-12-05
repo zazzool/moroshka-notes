@@ -103,9 +103,12 @@ details{margin:18px 0}summary{cursor:pointer;min-height:48px;padding:12px 0}deta
 @media(max-width:680px){.auto-sync-control{flex-basis:100%}}
 
 #knowledge-dialog{width:min(600px,94vw);max-height:90dvh;overflow:auto}
-#calendar-dialog{max-height:90dvh;overflow:auto}
-#calendar-friendly-time{margin:-16px 0 16px;font-size:13px;color:var(--muted)}
-#calendar-friendly-time:empty{display:none}
+#calendar-dialog{max-height:90dvh;overflow:auto;padding:18px}
+#calendar-dialog h2{font-size:21px}
+#calendar-dialog p{margin:8px 0}
+#calendar-dialog input,#calendar-dialog select{min-height:48px;margin:4px 0 10px;padding:10px}
+#calendar-dialog #calendar-friendly-time,#calendar-dialog #calendar-friendly-end{margin:-6px 0 8px;font-size:13px;color:var(--muted)}
+#calendar-friendly-time:empty,#calendar-friendly-end:empty{display:none}
 #knowledge-status{color:var(--muted);font-size:13px;white-space:pre-wrap}
 #knowledge-body,.knowledge-results{display:grid;gap:8px}
 #knowledge-body button{text-align:left;overflow-wrap:anywhere}

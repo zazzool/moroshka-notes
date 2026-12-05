@@ -96,17 +96,22 @@ def calendar_and_plans_check(origin, browser):
     page = context.new_page()
     page.goto(origin)
     page.get_by_role("button", name="Создать заметку").click()
-    original = "# Встреча\n\nПозвонить врачу. Встреча 2026-03-08 12:00."
+    original = "# Встреча\n\nПозвонить врачу. Встреча 2026-03-08 12:00–13:30."
     page.get_by_label("Markdown").fill(original)
     page.locator("#calendar-add").click()
     expect(page.locator("#calendar-dialog")).to_be_visible()
     expect(page.get_by_label("Название события")).to_have_value("Встреча")
     assert page.locator("#calendar-time").input_value().endswith("T12:00")
+    assert page.locator("#calendar-end").input_value().endswith("T13:30")
     expect(page.locator("#calendar-friendly-time")).to_contain_text("8 марта 2026")
     with page.expect_download() as downloaded:
         page.locator("#calendar-confirm").click()
     ics = downloaded.value.path().read_bytes().decode("utf-8")
     assert "BEGIN:VCALENDAR\r\n" in ics and "SUMMARY:Встреча" in ics and "DTEND:" in ics
+    from datetime import datetime
+    start = datetime.strptime(next(line[8:] for line in ics.split("\r\n") if line.startswith("DTSTART:")), "%Y%m%dT%H%M%SZ")
+    end = datetime.strptime(next(line[6:] for line in ics.split("\r\n") if line.startswith("DTEND:")), "%Y%m%dT%H%M%SZ")
+    assert (end - start).total_seconds() == 5400
     expect(page.locator("#calendar-dialog")).not_to_be_visible()
     # The remembered destination makes the same action a single click.
     with page.expect_download() as repeated:
@@ -115,6 +120,7 @@ def calendar_and_plans_check(origin, browser):
     # Google opens a prefilled form, and only the user can save the event there.
     context.route("https://calendar.google.com/**", lambda route: route.fulfill(status=200, content_type="text/html", body="<title>Calendar fixture</title>"))
     page.locator("#calendar-choose").click()
+    page.locator("#calendar-end").fill("2026-03-08T14:15")
     page.get_by_label("Календарь", exact=True).select_option("google")
     with page.expect_popup() as popup_info:
         page.locator("#calendar-confirm").click()
@@ -124,12 +130,19 @@ def calendar_and_plans_check(origin, browser):
     parsed = urlparse(popup.url)
     query = parse_qs(parsed.query)
     assert parsed.netloc == "calendar.google.com" and query["text"] == ["Встреча"]
+    google_start, google_end = [datetime.strptime(part, "%Y%m%dT%H%M%SZ") for part in query["dates"][0].split("/")]
+    assert (google_end - google_start).total_seconds() == 8100
     assert "Позвонить врачу" in query["details"][0]
     popup.close()
     page.get_by_label("Markdown").fill("# 8 марта 2026 года, полдень · 12:34\n\nОписание")
     page.locator("#calendar-add").click()
     expect(page.locator("#calendar-dialog")).to_be_visible()
     assert page.locator("#calendar-time").input_value() == ""
+    page.locator("#calendar-cancel").click()
+    page.get_by_label("Markdown").fill("# Ночная встреча\n\n2026-03-08 23:00–01:00")
+    page.locator("#calendar-add").click()
+    expect(page.locator("#calendar-dialog")).to_be_visible()
+    assert page.locator("#calendar-end").input_value() == ""
     page.locator("#calendar-cancel").click()
     page.get_by_label("Markdown").fill(original)
     connect(page)
@@ -161,6 +174,7 @@ def calendar_and_plans_check(origin, browser):
     mobile.get_by_label("Markdown").fill("# Встреча\n\n2026-03-08 12:00")
     mobile.locator("#calendar-add").click()
     expect(mobile.locator("#calendar-dialog")).to_be_visible()
+    assert mobile.locator("#calendar-confirm").bounding_box()["y"] + mobile.locator("#calendar-confirm").bounding_box()["height"] <= 780
     mobile.get_by_label("Календарь", exact=True).focus()
     assert mobile.get_by_label("Календарь", exact=True).evaluate("e => getComputedStyle(e).outlineStyle !== 'none'")
     Path("ux-artifacts").mkdir(exist_ok=True)
