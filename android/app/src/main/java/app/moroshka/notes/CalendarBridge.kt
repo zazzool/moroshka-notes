@@ -124,7 +124,10 @@ internal class CalendarBridge(private val activity: Activity) {
     private var inserting = false
 
     fun add(note: Note, title: String? = null, dateSource: String = note.text, location: String? = null, choose: Boolean = false) {
-        if (inserting) return
+        if (inserting) {
+            android.widget.Toast.makeText(activity, "Сохраняем событие. Повторите после завершения.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         pending = Pending(note, title ?: note.title.takeUnless { it == "Без названия" } ?: "Заметка", dateSource, location, choose, needsEndReview(note.text, dateSource))
         if (allowed()) proceed() else AlertDialog.Builder(activity).setTitle("Добавить в календарь")
             .setMessage("Выберите доступный для записи календарь один раз. Android предоставит доступ только после вашего разрешения; синхронизацией с Google, Яндексом, Nextcloud или другим сервисом управляет приложение этого календаря. Если окончание не указано, продолжительность по умолчанию — один час.")
