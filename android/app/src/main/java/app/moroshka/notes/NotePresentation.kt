@@ -63,7 +63,7 @@ internal object NotePresentation {
             val place = coordinates.matchEntire(line.trim())
             if (place != null) {
                 val location = place.groupValues[1] + "," + place.groupValues[2]
-                link("📍 " + (addresses[location] ?: "Открыть место на карте · " + location.replace(",", ", ")), "geo", location)
+                link("📍 " + (addresses[location] ?: "Открыть место на карте"), "geo", location)
             } else {
                 val prefix = Regex("^(\\s*)[-*] \\[([ xX])] ").find(line)
                 val body = if (prefix != null) { out.append(if (prefix.groupValues[2] == " ") "☐ " else "☑ "); line.substring(prefix.range.last + 1) }

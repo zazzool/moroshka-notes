@@ -77,7 +77,7 @@ internal object MarkdownImport {
                     }.getOrNull()
                     if (obj != null && obj.opt("title") is String && (obj.opt("textContent") is String || obj.opt("listContent") is org.json.JSONArray) && !obj.optBoolean("isTrashed"))
                         keepFiles[name] = text to obj
-                    else unsupported++
+                    else if (bytes.size() > 0) assets[name] = bytes.toByteArray() else unsupported++
                 } else if (enex) {
                     enexFiles[name] = bytes.toByteArray()
                 } else if (image) {
@@ -222,8 +222,22 @@ internal object MarkdownImport {
             unresolved += converted.unresolved
         }
         require(notes.size <= 10000) { "В архиве слишком много заметок" }
-        unsupported += images.keys.count { it !in usedPaths }
-        unsupported += assets.keys.count { it !in usedPaths }
+        // Preserve unreferenced files too: formats such as Notion databases or
+        // auxiliary files may not have a Markdown link, but still belong to the export.
+        val orphans = (images.filterKeys { it !in usedPaths } + assets.filterKeys { it !in usedPaths }).toSortedMap()
+        if (orphans.isNotEmpty()) {
+            val lines = mutableListOf("# Файлы из архива", "", "Эти файлы не были связаны с заметкой автоматически.")
+            for ((path, data) in orphans) {
+                val id = PhotoStore.hash(data); importedAssets[id] = data
+                val encoded = Base64.encodeToString(path.toByteArray(Charsets.UTF_8), Base64.NO_WRAP)
+                lines.add(""); lines.add("<!-- moroshka-import-path-base64: $encoded -->")
+                lines.add(AttachmentStore.declaration(id, path.substringAfterLast('/')))
+            }
+            val text = lines.joinToString("\n")
+            require(text.toByteArray(Charsets.UTF_8).size <= maxFile) { "Список файлов архива слишком велик" }
+            val id = UUID.nameUUIDFromBytes(("moroshka-import-orphans-v1\n" + text).toByteArray(Charsets.UTF_8)).toString()
+            notes.add(Note(id, text))
+        }
         return Result(notes, importedImages, unsupported, unresolved, importedAssets)
     }
 }

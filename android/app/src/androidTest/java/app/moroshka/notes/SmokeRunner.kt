@@ -450,7 +450,7 @@ class SmokeRunner : Instrumentation() {
         val keep = """{"title":"Keep","textContent":"Текст Keep","listContent":[{"text":"Проверить","isChecked":true}],"labels":[{"name":"важное"}],"attachments":[{"filePath":"photo.jpg"}]}"""
         val archive = zip(mapOf("folder/one.md" to "# Один\n\n[Два](two.md) [Подпись](two.md) [[two|Псевдоним]]\n\n![Тест](photo.jpg)\n\n[Документ](file.pdf)\n\n```\n[Два](two.md)\n```".toByteArray(), "folder/two.md" to "# Два\n\nТекст".toByteArray(), "folder/keep.json" to keep.toByteArray(), "folder/photo.jpg" to imageBytes, "folder/image.png" to "image".toByteArray(), "folder/file.pdf" to "synthetic pdf".toByteArray()))
         val imported = MarkdownImport.parse(archive.inputStream())
-        check(imported.notes.size == 3 && imported.unsupported == 1 && imported.unresolved == 0)
+        check(imported.notes.size == 4 && imported.unsupported == 0 && imported.unresolved == 0)
         check(imported.notes.single { it.title == "Один" }.links == listOf("Два", "Два", "Два"))
         check("[[Два|Подпись]]" in imported.notes.single { it.title == "Один" }.text)
         check("[[Два|Псевдоним]]" in imported.notes.single { it.title == "Один" }.text)
@@ -459,6 +459,7 @@ class SmokeRunner : Instrumentation() {
         check(attachmentRef.name == "file.pdf" && imported.attachments[attachmentRef.id]!!.contentEquals("synthetic pdf".toByteArray()))
         val attachmentArchive = BackupArchive.encode(imported.notes, { imported.images[it] }, { imported.attachments[it] })
         check(BackupArchive.decodeBundle(attachmentArchive).attachments[attachmentRef.id]!!.contentEquals("synthetic pdf".toByteArray()))
+        check(AttachmentStore.refs(imported.notes.single { it.title == "Файлы из архива" }.text).size == 1)
         val keepNote = imported.notes.single { it.title == "Keep" }
         check("- [x] Проверить" in keepNote.text && "#важное" in keepNote.text && PhotoStore.refs(keepNote.text).single() in imported.images)
         check("moroshka-keep-json-base64" !in NotePresentation.render(keepNote.text, Color.MAGENTA) { _, _ -> }.toString())
@@ -472,6 +473,14 @@ class SmokeRunner : Instrumentation() {
         val ever = EvernoteImport.parse(enex.byteInputStream(), "Evernote.enex")
         check(ever.notes.single().title == "Evernote" && ever.images.size == 1 && ever.unsupported == 0)
         check("Задача" in ever.notes.single().text && "#важное" in ever.notes.single().text)
+        val fileBytes = "synthetic evernote file".toByteArray()
+        val fileMd5 = java.security.MessageDigest.getInstance("MD5").digest(fileBytes).joinToString("") { "%02x".format(it) }
+        val fileEnml = "<en-note><en-media type=\"application/pdf\" hash=\"$fileMd5\"/></en-note>"
+        val fileEnex = """<en-export><note><title>File</title><content><![CDATA[$fileEnml]]></content><resource><data encoding="base64">${Base64.encodeToString(fileBytes, Base64.NO_WRAP)}</data><mime>application/pdf</mime><resource-attributes><file-name>file.pdf</file-name></resource-attributes></resource></note></en-export>"""
+        val everFile = EvernoteImport.parse(fileEnex.byteInputStream(), "file.enex")
+        val fileRef = AttachmentStore.refs(everFile.notes.single().text).single()
+        check(fileRef.name == "file.pdf" && everFile.attachments[fileRef.id]!!.contentEquals(fileBytes))
+
         check(PhotoStore.refs(ever.notes.single().text).single() in ever.images)
         check("moroshka-evernote-json-base64" !in NotePresentation.render(ever.notes.single().text, Color.MAGENTA) { _, _ -> }.toString())
         check(MarkdownImport.parse(zip(mapOf("Evernote.enex" to enex.toByteArray())).inputStream()).notes == ever.notes)

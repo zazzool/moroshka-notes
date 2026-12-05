@@ -58,7 +58,7 @@ internal class RichMarkdown(context: Context, design: Design, onLink: (String, S
                     val location = coordinates.matchEntire(line.trim())
                     if (location != null) {
                         val value = location.groupValues[1] + "," + location.groupValues[2]
-                        link("📍 " + (addresses[value] ?: "Открыть место на карте · " + value.replace(",", ", ")), "geo", value)
+                        link("📍 " + (addresses[value] ?: "Открыть место на карте"), "geo", value)
                     } else token.replace(line) { m ->
                         when {
                             m.groupValues[1].isNotEmpty() -> {
