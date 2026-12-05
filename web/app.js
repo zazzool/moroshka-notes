@@ -616,11 +616,13 @@ function deliverCalendar(source,eventTitle,start,provider){
   currentPinned(source,true)
   const data={title:eventTitle,description:calendarDescription(source.text),start}
   if(provider==='google'){
-    const link=document.createElement('a');link.href=googleCalendarUrl(data);link.target='_blank';link.rel='noopener noreferrer';link.click()
+    const link=document.createElement('a');link.href=googleCalendarUrl(data);link.target='_blank';link.rel='noopener noreferrer'
+    document.body.append(link);try{link.click()}finally{link.remove()}
     $('saved').textContent='Откроется Google Календарь · сохраните событие там'
   }else if(provider==='ics'){
     const bytes=makeIcs({...data,uid:crypto.randomUUID()}), url=URL.createObjectURL(new Blob([bytes],{type:'text/calendar;charset=utf-8'}))
-    const link=document.createElement('a');link.href=url;link.download=(eventTitle.replace(/[^\p{L}\p{N} _-]/gu,'_').slice(0,100)||'Moroshka')+'.ics';link.click()
+    const link=document.createElement('a');link.href=url;link.download=(eventTitle.replace(/[^\p{L}\p{N} _-]/gu,'_').slice(0,100)||'Moroshka')+'.ics'
+    document.body.append(link);try{link.click()}finally{link.remove()}
     setTimeout(()=>URL.revokeObjectURL(url),1000)
     $('saved').textContent='Файл скачан · импортируйте его в календарь'
   }else throw Error('Выберите календарь')
