@@ -25,14 +25,13 @@ class DocumentBackup(private val context: Context) {
         val removed = removedItems(uri)
         restorePhotos(uri, vault.photos)
         restoreAttachments(uri, vault.attachments)
-        for ((id, value) in removed) {
-            vault.restoreDeleted(Note(id, value.getString("text")))
-        }
         val live = stored.filter { it.id !in removed }.groupBy { it.id }.map { (id, entries) ->
             val latest = entries.maxWith(compareBy<Version> { it.time }.thenBy { it.text })
             Note(id, latest.text)
         }
-        for (note in live) for (ref in AttachmentStore.refs(note.text)) requireNotNull(vault.attachments.read(ref.id)) { "В папке отсутствует вложение заметки" }
+        val deleted = removed.map { (id, value) -> Note(id, value.getString("text")) }
+        for (note in live + deleted) for (ref in AttachmentStore.refs(note.text)) requireNotNull(vault.attachments.read(ref.id)) { "В папке отсутствует вложение заметки" }
+        for (note in deleted) vault.restoreDeleted(note)
         vault.restoreFolderNotes(live)
         check(prefs.edit().putString("tree", uri.toString()).commit())
         for (note in vault.all()) save(note)
@@ -166,6 +165,8 @@ class DocumentBackup(private val context: Context) {
             }
             val doc = requireNotNull(DocumentsContract.createDocument(resolver, root, "application/octet-stream", "moroshka-asset-" + id + ".bin"))
             requireNotNull(resolver.openOutputStream(doc, "w")).use { it.write(data); it.flush() }
+            val written = requireNotNull(resolver.openInputStream(doc)).use { PhotoStore.bounded(it, AttachmentStore.maxBytes) }
+            AttachmentStore.verify(id, written)
         }
     }
     fun clearDeletion(id: String) {
