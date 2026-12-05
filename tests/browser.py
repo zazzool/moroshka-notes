@@ -168,6 +168,25 @@ def calendar_and_plans_check(origin, browser):
     page.get_by_role("button", name="Добавить в заметку").click()
     assert "- [ ] Позвонить врачу" in page.get_by_label("Markdown").input_value()
     expect(page.locator("#saved")).to_have_text("Сохранено на устройстве")
+    # A model quote may omit a duration elsewhere in the source; never assume one hour.
+    page.get_by_label("Markdown").fill("# Встреча\n\n2026-03-08 12:00 на 2 часа")
+    page.locator("#sync").click()
+    expect(page.locator("#status")).to_have_text("Синхронизировано")
+    page.unroute("**/api/ai/plans")
+    def respond_event(route):
+        data = route.request.post_data_json
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({
+            "id":data["id"],"revision":data["revision"],"truncated":False,
+            "items":[{"kind":"event","title":"Встреча","quote":"2026-03-08 12:00"}]
+        }, ensure_ascii=False))
+    page.route("**/api/ai/plans", respond_event)
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#ai-plans").click()
+    page.locator("#knowledge-body").get_by_role("button", name="В календарь").click()
+    expect(page.locator("#calendar-dialog")).to_be_visible()
+    expect(page.locator("#calendar-hint")).to_contain_text("Уточните")
+    assert page.locator("#calendar-end").input_value() == ""
+    page.locator("#calendar-cancel").click()
     context.close()
     dark = browser.new_context(viewport={"width":360,"height":780}, color_scheme="dark")
     mobile = dark.new_page()

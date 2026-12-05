@@ -652,7 +652,10 @@ function openCalendar(source,eventTitle,dateSource,force=false){
   const times=explicitTimes(withoutCaptureTitle), intervals=explicitIntervals(withoutCaptureTitle), preferred=savedCalendar()
   const ranges=timeRangeCount(withoutCaptureTitle)
   const interval=ranges===1&&intervals.length===1&&times.every(value=>value===intervals[0].start)?intervals[0]:null
-  const ambiguousRange=(ranges>0&&!interval)||hasDurationHint(withoutCaptureTitle)
+  // An AI quote may omit a duration or time range present elsewhere in the note.
+  const incompleteExcerpt=dateSource!==source.text&&((hasDurationHint(source.text)&&!hasDurationHint(dateSource))||
+    (timeRangeCount(source.text)>0&&!interval))
+  const ambiguousRange=(ranges>0&&!interval)||hasDurationHint(withoutCaptureTitle)||incompleteExcerpt
   const start=interval?.start??(times.length===1?times[0]:null)
   const end=interval?.end??(start!==null&&!ambiguousRange?start+3600000:null)
   if(!force&&preferred&&!ambiguousRange&&start!==null&&end!==null&&times.length<=1){deliverCalendar(source,eventTitle,start,end,preferred);return}

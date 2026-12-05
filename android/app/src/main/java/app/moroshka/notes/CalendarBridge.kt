@@ -65,6 +65,12 @@ internal class CalendarBridge(private val activity: Activity) {
             val value = explicitIntervals(text).singleOrNull() ?: return null
             return value.takeIf { timeRangeCount(text) == 1 && times.all { time -> time == it.start } }
         }
+        internal fun needsEndReview(noteText: String, dateSource: String): Boolean {
+            if (noteText == dateSource) return false
+            val quoteInterval = interval(dateSource, explicitTimes(dateSource))
+            return (hasDurationHint(noteText) && !hasDurationHint(dateSource)) ||
+                (timeRangeCount(noteText) > 0 && quoteInterval == null)
+        }
         private val importedMetadata = Regex("^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->\\r?$")
         /** Keep user Markdown, but do not leak internal import metadata to calendar services. */
         fun eventDescription(text: String): String {
@@ -74,13 +80,13 @@ internal class CalendarBridge(private val activity: Activity) {
                 if (index in prose && importedMetadata.matches(line)) null else line
             }.joinToString("\n").trim()
         }
-        fun handoffIntent(note: Note, title: String, dateSource: String, location: String?): Intent {
+        fun handoffIntent(note: Note, title: String, dateSource: String, location: String?, requireEndReview: Boolean = false): Intent {
             val intent = Intent(Intent.ACTION_INSERT).setData(CalendarContract.Events.CONTENT_URI)
                 .putExtra(CalendarContract.Events.TITLE, title)
                 .putExtra(CalendarContract.Events.DESCRIPTION, eventDescription(note.text))
             val times = explicitTimes(dateSource)
             val range = interval(dateSource, times)
-            val start = if (hasDurationHint(dateSource)) null else (range?.start ?: if (timeRangeCount(dateSource) == 0) times.singleOrNull() else null)
+            val start = if (requireEndReview || hasDurationHint(dateSource)) null else (range?.start ?: if (timeRangeCount(dateSource) == 0) times.singleOrNull() else null)
             if (start != null) {
                 val end = range?.end ?: runCatching { Math.addExact(start, 60 * 60 * 1000L) }.getOrNull()
                 if (end != null) {
@@ -111,7 +117,7 @@ internal class CalendarBridge(private val activity: Activity) {
             return result.distinct().take(11)
         }
     }
-    private data class Pending(val note: Note, val title: String, val dateSource: String, val location: String?, val choose: Boolean)
+    private data class Pending(val note: Note, val title: String, val dateSource: String, val location: String?, val choose: Boolean, val requireEndReview: Boolean)
     private data class Choice(val id: Long, val name: String, val account: String)
     private val prefs = activity.getSharedPreferences("calendar_selection", Activity.MODE_PRIVATE)
     private var pending: Pending? = null
@@ -119,7 +125,7 @@ internal class CalendarBridge(private val activity: Activity) {
 
     fun add(note: Note, title: String? = null, dateSource: String = note.text, location: String? = null, choose: Boolean = false) {
         if (inserting) return
-        pending = Pending(note, title ?: note.title.takeUnless { it == "Без названия" } ?: "Заметка", dateSource, location, choose)
+        pending = Pending(note, title ?: note.title.takeUnless { it == "Без названия" } ?: "Заметка", dateSource, location, choose, needsEndReview(note.text, dateSource))
         if (allowed()) proceed() else AlertDialog.Builder(activity).setTitle("Добавить в календарь")
             .setMessage("Выберите доступный для записи календарь один раз. Android предоставит доступ только после вашего разрешения; синхронизацией с Google, Яндексом, Nextcloud или другим сервисом управляет приложение этого календаря. Если окончание не указано, продолжительность по умолчанию — один час.")
             .setNegativeButton("Открыть календарь") { _, _ -> handoff() }
@@ -136,7 +142,7 @@ internal class CalendarBridge(private val activity: Activity) {
         val p = pending ?: return
         pending = null
         try {
-            activity.startActivity(handoffIntent(p.note, p.title, p.dateSource, p.location))
+            activity.startActivity(handoffIntent(p.note, p.title, p.dateSource, p.location, p.requireEndReview))
         } catch (_: Exception) { show("Не найдено приложение календаря. Подключите календарь или установите приложение.") }
     }
     private fun proceed() {
@@ -172,6 +178,7 @@ internal class CalendarBridge(private val activity: Activity) {
     private fun chooseTime(calendar: Choice, p: Pending) {
         val times = explicitTimes(p.dateSource)
         val range = interval(p.dateSource, times)
+        if (p.requireEndReview) { pickTime(calendar, p, true, times.singleOrNull()); return }
         if (range != null && !hasDurationHint(p.dateSource)) { insert(calendar, p, range.start, range.end); return }
         if (timeRangeCount(p.dateSource) > 0 || hasDurationHint(p.dateSource)) { pickTime(calendar, p, true, times.singleOrNull()); return }
         when (times.size) {
