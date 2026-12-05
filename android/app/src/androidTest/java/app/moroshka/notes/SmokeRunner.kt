@@ -660,6 +660,13 @@ class SmokeRunner : Instrumentation() {
                 if (!found) Thread.sleep(100)
             }
             check(found) { "Событие не появилось в календаре" }
+            // Editing an existing event in its calendar must not make a retry duplicate it.
+            val eventId = requireNotNull(resolver.query(android.provider.CalendarContract.Events.CONTENT_URI,
+                arrayOf(android.provider.CalendarContract.Events._ID),
+                "${android.provider.CalendarContract.Events.CALENDAR_ID}=? AND ${android.provider.CalendarContract.Events.TITLE}=?",
+                arrayOf(calendarId.toString(), title), null)).use { cursor -> check(cursor.moveToFirst()); cursor.getLong(0) }
+            val eventUri = android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, eventId)
+            check(resolver.update(eventUri, android.content.ContentValues().apply { put(android.provider.CalendarContract.Events.TITLE, title + " · изменено") }, null, null) == 1)
             // Wait for the first insert callback, then repeat the exact request.
             waitForIdleSync()
             val duplicateDeadline = android.os.SystemClock.elapsedRealtime() + 15000
@@ -675,8 +682,8 @@ class SmokeRunner : Instrumentation() {
             check(dialogSeen) { "Повторное добавление не показало существующее событие" }
             resolver.query(android.provider.CalendarContract.Events.CONTENT_URI,
                 arrayOf(android.provider.CalendarContract.Events._ID),
-                "${android.provider.CalendarContract.Events.CALENDAR_ID}=? AND ${android.provider.CalendarContract.Events.TITLE}=?",
-                arrayOf(calendarId.toString(), title), null)?.use { check(it.count == 1) }
+                "${android.provider.CalendarContract.Events.CALENDAR_ID}=?",
+                arrayOf(calendarId.toString()), null)?.use { check(it.count == 1) }
         } finally {
             runOnMainSync { activity.finish() }
             resolver.delete(uri, "${android.provider.CalendarContract.Calendars._ID}=?", arrayOf(calendarId.toString()))

@@ -220,17 +220,15 @@ internal class CalendarBridge(private val activity: Activity) {
     private fun eventKey(calendar: Choice, p: Pending, start: Long, end: Long): String = "event:" +
         KnowledgeApi.revision("moroshka-calendar-v1\n" + calendar.id + "\n" + p.note.id + "\n" + p.title + "\n" + start + "\n" + end)
 
-    /** Query the calendar, not just preferences: an event may have been deleted or edited. */
+    /** Query the calendar: an edited event still exists and must not silently duplicate. */
     private fun existingEvent(calendar: Choice, p: Pending, start: Long, end: Long): android.net.Uri? {
         val id = prefs.getLong(eventKey(calendar, p, start, end), -1L)
         if (id < 0) return null
         val uri = android.content.ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id)
-        val columns = arrayOf(CalendarContract.Events.CALENDAR_ID, CalendarContract.Events.TITLE,
-            CalendarContract.Events.DTSTART, CalendarContract.Events.DTEND, CalendarContract.Events.DELETED)
+        val columns = arrayOf(CalendarContract.Events.CALENDAR_ID, CalendarContract.Events.DELETED)
         val cursor = requireNotNull(activity.contentResolver.query(uri, columns, null, null, null)) { "Не удалось проверить событие в календаре" }
         return cursor.use {
-            if (it.moveToFirst() && it.getLong(0) == calendar.id && it.getString(1) == p.title &&
-                it.getLong(2) == start && it.getLong(3) == end && it.getInt(4) == 0) uri else null
+            if (it.moveToFirst() && it.getLong(0) == calendar.id && it.getInt(1) == 0) uri else null
         }
     }
     private fun insert(calendar: Choice, p: Pending, start: Long, end: Long, allowDuplicate: Boolean = false) {
@@ -259,7 +257,7 @@ internal class CalendarBridge(private val activity: Activity) {
                 if (!activity.isFinishing && !activity.isDestroyed) result.onSuccess { outcome ->
                     if (outcome.duplicate) {
                         AlertDialog.Builder(activity).setTitle("Событие уже создано")
-                            .setMessage("Эта заметка уже добавлена в выбранный календарь на то же время.")
+                            .setMessage("Ранее для этой заметки уже было добавлено событие. Оно могло быть изменено в календаре.")
                             .setNegativeButton("Закрыть", null)
                             .setNeutralButton("Добавить ещё") { _, _ -> insert(calendar, p, start, end, true) }
                             .setPositiveButton("Открыть") { _, _ ->
