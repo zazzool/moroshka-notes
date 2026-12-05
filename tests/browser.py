@@ -100,6 +100,7 @@ def calendar_and_plans_check(origin, browser):
     page.get_by_label("Markdown").fill(original)
     page.locator("#calendar-add").click()
     expect(page.locator("#calendar-dialog")).to_be_visible()
+    expect(page.get_by_label("Название события")).to_have_value("Встреча")
     assert page.locator("#calendar-time").input_value().endswith("T12:00")
     with page.expect_download() as downloaded:
         page.locator("#calendar-confirm").click()

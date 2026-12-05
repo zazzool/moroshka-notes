@@ -632,6 +632,7 @@ function openCalendar(source,eventTitle,dateSource,force=false){
   const times=explicitTimes(withoutCaptureTitle), preferred=savedCalendar()
   if(!force&&preferred&&times.length===1){deliverCalendar(source,eventTitle,times[0],preferred);return}
   calendarPending={source,eventTitle}
+  $('calendar-event-title').value=eventTitle
   $('calendar-time').value=times.length===1?toLocalInput(times[0]):''
   $('calendar-provider').value=preferred||'ics'
   $('calendar-hint').textContent=times.length>1?'В заметке несколько дат. Выберите время события.':'Укажите время и способ добавления. Событие займёт один час.'
@@ -1060,8 +1061,9 @@ function start() {
       const pending=calendarPending;if(!pending)return
       const start=fromLocalInput($('calendar-time').value)
       if(start===null)throw Error('Укажите существующие дату и время события.')
-      const provider=$('calendar-provider').value
-      deliverCalendar(pending.source,pending.eventTitle,start,provider)
+      const provider=$('calendar-provider').value, eventTitle=$('calendar-event-title').value.trim()
+      if(!eventTitle)throw Error('Введите название события.')
+      deliverCalendar(pending.source,eventTitle,start,provider)
       try{localStorage.setItem(calendarPreference,provider)}catch{}
       $('calendar-dialog').close()
     }catch(error){$('calendar-status').textContent=error.message}
