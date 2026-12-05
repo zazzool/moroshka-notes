@@ -199,7 +199,7 @@ internal class CalendarBridge(private val activity: Activity) {
                             .setNeutralButton("Добавить ещё") { _, _ -> insert(calendar, p, start, true) }
                             .setPositiveButton("Открыть") { _, _ ->
                                 try { activity.startActivity(Intent(Intent.ACTION_VIEW).setData(outcome.uri)) }
-                                catch (_: android.content.ActivityNotFoundException) { show("Не найдено приложение для просмотра события") }
+                                catch (_: Exception) { show("Не удалось открыть событие в приложении календаря") }
                             }.show()
                     } else {
                         val message = if (outcome.remembered) "Сохранено в календарь на устройстве на 1 час; синхронизация зависит от сервиса"

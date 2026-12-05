@@ -243,5 +243,7 @@ test('client validates proposed actions and never hides tasks inside open code f
   const updated=appendSuggestedTask(source.text,'Позвонить')
   assert.ok(updated.startsWith(source.text)&&updated.endsWith('- [ ] Позвонить\n'))
   assert.equal(appendSuggestedTask(updated,'Позвонить'),updated)
+  const windows='# План\r\n\r\n- [ ] Позвонить\r\n'
+  assert.equal(appendSuggestedTask(windows,'Позвонить'),windows)
   assert.throws(()=>appendSuggestedTask('# Код\n\n```\nпример','Действие'),/блок кода/)
 })

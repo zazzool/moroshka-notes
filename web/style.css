@@ -3,10 +3,10 @@
 :root{color-scheme:light;font:16px/1.5 Manrope,system-ui,sans-serif;--bg:#FCF5F2;--surface:#FFFFFF;--ink:#48374E;--muted:#69536D;--border:#DBC9DA;--accent:#79518C;--tint:#F8E8F1;--nav-active:#FBE2D6;--nav-ink:#8C3627;--gradient:linear-gradient(115deg,#B84F3B,#794298);--composer:linear-gradient(135deg,#FFF6E9,#FAE4FA 65%,#E9E8FF);--shadow:0 10px 32px #48374E13;--hero:url("/assets/hero-day.webp");color:var(--ink);background:var(--bg)}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#211B29;--surface:#302638;--ink:#FFF4F5;--muted:#D3BED3;--border:#6C5875;--accent:#D8B8F5;--tint:#46334E;--nav-active:#64414B;--nav-ink:#FFE4DB;--composer:linear-gradient(135deg,#4E3546,#42304D);--shadow:0 10px 32px #0003;--hero:url("/assets/hero-night.webp")}}
 body{margin:0}
-button,input,textarea{font:inherit;color:inherit}
+button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer;min-height:48px;min-width:48px;border:1px solid var(--border);background:var(--surface);border-radius:16px;padding:10px 14px;font-weight:600;transition:background .18s,box-shadow .18s}
 button:hover{background:var(--tint)}
-button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 button:disabled{opacity:.5;cursor:default}
 .primary{background:var(--gradient);color:#fff;border-color:transparent;box-shadow:0 6px 20px #B84F3B30}
 .primary:hover{background:var(--gradient);box-shadow:0 8px 22px #79429850}
@@ -103,6 +103,7 @@ details{margin:18px 0}summary{cursor:pointer;min-height:48px;padding:12px 0}deta
 @media(max-width:680px){.auto-sync-control{flex-basis:100%}}
 
 #knowledge-dialog{width:min(600px,94vw);max-height:90dvh;overflow:auto}
+#calendar-dialog{max-height:90dvh;overflow:auto}
 #knowledge-status{color:var(--muted);font-size:13px;white-space:pre-wrap}
 #knowledge-body,.knowledge-results{display:grid;gap:8px}
 #knowledge-body button{text-align:left;overflow-wrap:anywhere}

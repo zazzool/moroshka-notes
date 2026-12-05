@@ -40,7 +40,7 @@ export function validatePlans(source,result){
 export function appendSuggestedTask(text,title){
   if(typeof title!=='string'||!title.trim()||title.length>160||/[\u0000-\u001f\u007f]/u.test(title))throw Error('Некорректная задача')
   const line='- [ ] '+title.trim()
-  if(text.split('\n').includes(line))return text
+  if(text.split('\n').some(existing=>existing.replace(/\r$/,'')===line))return text
   if(scan(text).openFence)throw Error('Закройте незавершённый блок кода перед добавлением задачи')
   const separator=text.endsWith('\n\n')?'':text.endsWith('\n')?'\n':'\n\n'
   const result=text+separator+line+'\n'
