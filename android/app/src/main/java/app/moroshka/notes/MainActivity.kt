@@ -949,30 +949,25 @@ class MainActivity : Activity() {
                 knowledgeRequest("/api/ai/plans", org.json.JSONObject().put("id", note.id)
                     .put("revision", KnowledgeApi.revision(note.text)).put("consent", true)) { reply ->
                     knowledgeUnchanged(note)
-                    val items = reply.getJSONArray("items")
-                    if (items.length() == 0) return@knowledgeRequest notice("Явных задач или событий не найдено.")
-                    val labels = (0 until items.length()).map { i ->
-                        val item = items.getJSONObject(i)
-                        (if (item.getString("kind") == "event") "Событие: " else "Задача: ") + item.getString("title") + "\n«" + item.getString("quote") + "»"
+                    val items = PlanSuggestions.parse(note, reply)
+                    if (items.isEmpty()) return@knowledgeRequest notice("Явных задач или событий не найдено.")
+                    val labels = items.map { item ->
+                        (if (item.kind == "event") "Событие: " else "Задача: ") + item.title + "\n«" + item.quote + "»"
                     }
                     AlertDialog.Builder(this).setTitle(if (reply.optBoolean("truncated")) "Первые 12 000 символов · выберите действие" else "Событие — в календарь, задача — в заметку")
                         .setItems(labels.toTypedArray()) { _, index -> safely {
                             knowledgeUnchanged(note)
-                            val item = items.getJSONObject(index)
-                            val title = item.getString("title")
-                            if (item.getString("kind") == "event") addToCalendar(note, title, item.getString("quote"))
+                            val item = items[index]
+                            val title = item.title
+                            if (item.kind == "event") addToCalendar(note, title, item.quote)
                             else {
                                 val line = "- [ ] " + title
-                                val quote = item.getString("quote")
                                 AlertDialog.Builder(this).setTitle(title)
                                     .setMessage("Куда добавить задачу? Для передачи в другое приложение откроется системное меню; сохранение завершите в выбранном приложении.")
                                     .setNegativeButton("Отмена", null)
                                     .setNeutralButton("В приложение") { _, _ -> safely {
                                         knowledgeUnchanged(note)
-                                        val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
-                                            .putExtra(Intent.EXTRA_SUBJECT, title)
-                                            .putExtra(Intent.EXTRA_TEXT, if (quote == title) title else title + "\n\n" + quote)
-                                        startActivity(Intent.createChooser(intent, "Передать задачу"))
+                                        startActivity(Intent.createChooser(PlanSuggestions.share(item), "Передать задачу"))
                                     } }
                                     .setPositiveButton("В заметку") { _, _ -> safely {
                                         knowledgeUnchanged(note)

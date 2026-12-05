@@ -88,6 +88,29 @@ test('task and event suggestions require consent, cite source and preserve the n
   assert.equal((await api('/api/ai/plans','POST',{...input,consent:true})).status,409)
 })
 
+test('AI excludes imported metadata, keeps code examples and grounds suggestions in the original',async t=>{
+  const {api,add,calls,setOverride}=await fixture(t)
+  const hidden='<!-- moroshka-keep-json-base64: '+Buffer.from('synthetic private export').toString('base64')+' -->'
+  const text=hidden+'\n\n# План\n\nПозвонить врачу\n\n```\n'+hidden+'\n```'
+  const n=await add(text), input={id:n.id,revision:n.revision,consent:true}
+  const result=await (await api('/api/ai/analyze','POST',input)).json()
+  assert.equal(result.truncated,false)
+  const sent=calls.at(-1).body.messages[1].content
+  assert.ok(sent.startsWith('\n# План'))
+  assert.ok(sent.includes('```\n'+hidden+'\n```'))
+  assert.equal(sent.split(hidden).length,2)
+  setOverride(()=>Response.json({choices:[{message:{content:JSON.stringify({items:[{kind:'task',title:'Позвонить',quote:'Позвонить врачу'}]})}}]}))
+  assert.equal((await api('/api/ai/plans','POST',input)).status,200)
+  assert.equal(calls.at(-1).body.messages[1].content,sent)
+  setOverride(null)
+  await api('/api/ai/index','POST',{notes:[{id:n.id,revision:n.revision}],consent:true})
+  assert.equal(calls.at(-1).body.input[0],sent)
+  assert.equal((await (await api('/api/notes')).json()).notes[0].text,text)
+  const split=await add('# Раздел\n'+hidden+'\nДействие')
+  setOverride(()=>Response.json({choices:[{message:{content:JSON.stringify({items:[{kind:'task',title:'Действие',quote:'# Раздел\nДействие'}]})}}]}))
+  assert.equal((await api('/api/ai/plans','POST',{id:split.id,revision:split.revision,consent:true})).status,502)
+})
+
 test('semantic index requires consent, reuses exact revisions and hides stale/deleted vectors',async t=>{
   const {api,add,calls,dir}=await fixture(t)
   const a=await add('# Сон\nБессонница'),b=await add('# Спать\nсон'),c=await add('# Сад\nРастения')

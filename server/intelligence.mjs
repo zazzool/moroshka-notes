@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync, renameSync, rmSync } from 'node
 import { join } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { ApiError, validId, titleOf } from './vault.mjs'
+import { scan } from '../web/markdown.mjs'
 
 const categories=['note','task','idea','project','reference']
 const tagPattern=/^[\p{L}\p{N}_][\p{L}\p{N}_-]{0,39}$/u
@@ -9,7 +10,16 @@ const hashPattern=/^[0-9a-f]{64}$/
 const maxChars=12000
 const maxReplyBytes=4*1024*1024
 const routing={data_collection:'deny',zdr:true}
-const cut=text=>Array.from(text).slice(0,maxChars).join('')
+// Import metadata can contain a complete original export in base64. It is not
+// visible note text and must not consume the AI context or leave the server.
+const importMetadata=/^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->\r?$/
+function visibleSource(text){
+  const {lines,prose}=scan(text)
+  const hidden=new Set(prose.filter(({line})=>importMetadata.test(line)).map(({index})=>index))
+  return lines.filter((_,index)=>!hidden.has(index)).join('\n')
+}
+const cut=text=>Array.from(visibleSource(text)).slice(0,maxChars).join('')
+const truncated=text=>Array.from(visibleSource(text)).length>maxChars
 const requireValue=(value,status,message)=>{if(!value)throw new ApiError(status,message)}
 export function suggestions(value) {
   requireValue(value && typeof value==='object' && typeof value.title==='string' &&
@@ -34,7 +44,7 @@ function similarity(a,b){
 export function intelligence({vault,dir,configuration,media,request=fetch}){
   const folder=join(dir,'semantic-v1')
   let {key,model,embeddingModel,visionModel}=configuration.current()
-  let modelKey=createHash('sha256').update(embeddingModel||'').digest('hex')
+  let modelKey=createHash('sha256').update((embeddingModel||'')+'\nvisible-source-v2').digest('hex')
   let active=false
   function pinned(id,revision){
     requireValue(typeof id==='string'&&validId.test(id)&&typeof revision==='string'&&hashPattern.test(revision),400,'Некорректная редакция')
@@ -85,7 +95,7 @@ export function intelligence({vault,dir,configuration,media,request=fetch}){
       const previous=embeddingModel
       const status=await configuration.update(input)
       ;({key,model,embeddingModel,visionModel}=configuration.current())
-      modelKey=createHash('sha256').update(embeddingModel||'').digest('hex')
+      modelKey=createHash('sha256').update((embeddingModel||'')+'\nvisible-source-v2').digest('hex')
       if(previous!==embeddingModel){
         // Old embeddings are never ranked under a new model, even if cleanup fails.
         try{rmSync(folder,{recursive:true,force:true})}catch{console.warn('Не удалось очистить устаревший индекс')}
@@ -110,7 +120,7 @@ export function intelligence({vault,dir,configuration,media,request=fetch}){
       try{parsed=JSON.parse(reply?.choices?.[0]?.message?.content)}catch{throw new ApiError(502,'ИИ не вернул корректный JSON')}
       const result=suggestions(parsed)
       pinned(id,revision)
-      return {id,revision,...result,truncated:Array.from(note.text).length>maxChars}
+      return {id,revision,...result,truncated:truncated(note.text)}
     })
   }
   async function summarize({id,revision,consent}){
@@ -124,7 +134,7 @@ export function intelligence({vault,dir,configuration,media,request=fetch}){
       const summary=reply?.choices?.[0]?.message?.content
       requireValue(typeof summary==='string'&&summary.trim()&&summary.length<=32000,502,'Некорректное резюме OpenRouter')
       pinned(id,revision)
-      return {summary,truncated:Array.from(note.text).length>maxChars}
+      return {summary,truncated:truncated(note.text)}
     })
   }
   async function plans({id,revision,consent}){
@@ -145,9 +155,9 @@ export function intelligence({vault,dir,configuration,media,request=fetch}){
       requireValue(parsed && Array.isArray(parsed.items) && parsed.items.length<=10 && parsed.items.every(item=>
         item && ['task','event'].includes(item.kind) && typeof item.title==='string' && item.title.trim().length>0 &&
         item.title.length<=160 && !/[\r\n\u0000-\u001f]/u.test(item.title) && typeof item.quote==='string' &&
-        item.quote.trim().length>0 && item.quote.length<=1000 && source.includes(item.quote)),502,'Некорректные предложения ИИ')
+        item.quote.trim().length>0 && item.quote.length<=1000 && source.includes(item.quote) && note.text.includes(item.quote)),502,'Некорректные предложения ИИ')
       pinned(id,revision)
-      return {id,revision,items:parsed.items.map(item=>({kind:item.kind,title:item.title.trim(),quote:item.quote})),truncated:Array.from(note.text).length>maxChars}
+      return {id,revision,items:parsed.items.map(item=>({kind:item.kind,title:item.title.trim(),quote:item.quote})),truncated:truncated(note.text)}
     })
   }
   async function ocr({id,consent}){

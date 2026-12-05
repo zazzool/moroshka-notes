@@ -424,6 +424,15 @@ class SmokeRunner : Instrumentation() {
         check(CalendarBridge.explicitTimes("Встреча 8 марта 2026 года, полдень").size == 1)
         check(CalendarBridge.explicitTimes("Встреча 8 марта в 12:00").isEmpty())
         check(CalendarBridge.explicitTimes("2026-03-08 12:00 и 2026-03-09 15:30").size == 2)
+        val planNote = Note(java.util.UUID.randomUUID().toString(), "# План\n\nПозвонить врачу")
+        fun planReply(quote: String, revision: String = KnowledgeApi.revision(planNote.text)) = org.json.JSONObject()
+            .put("id", planNote.id).put("revision", revision)
+            .put("items", org.json.JSONArray().put(org.json.JSONObject().put("kind", "task").put("title", "Позвонить").put("quote", quote)))
+        val suggestion = PlanSuggestions.parse(planNote, planReply("Позвонить врачу")).single()
+        val share = PlanSuggestions.share(suggestion)
+        check(share.action == Intent.ACTION_SEND && share.getStringExtra(Intent.EXTRA_TEXT) == "Позвонить\n\nПозвонить врачу")
+        check(runCatching { PlanSuggestions.parse(planNote, planReply("Выдуманный текст")) }.isFailure)
+        check(runCatching { PlanSuggestions.parse(planNote, planReply("Позвонить врачу", "0".repeat(64))) }.isFailure)
         val location = "0.000000,0.000000"
         val rendered = NotePresentation.render(source, Color.MAGENTA, mapOf(location to "Примерный адрес")) { _, _ -> }
         check("📍 Примерный адрес" in rendered && location !in rendered)
