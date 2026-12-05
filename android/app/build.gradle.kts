@@ -28,6 +28,15 @@ android {
             resValue("string", "moroshka_app_name", "Морошка Preview")
             matchingFallbacks += listOf("debug")
         }
+        // A separate installation protects the existing preview's private vault.
+        create("previewNewKey") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".previewnew"
+            versionNameSuffix = "-preview-newkey"
+            isDebuggable = false
+            resValue("string", "moroshka_app_name", "Морошка Preview New")
+            matchingFallbacks += listOf("debug")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
