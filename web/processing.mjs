@@ -46,8 +46,10 @@ export function localMetadata(text){
   return {title,category,tags}
 }
 export function localSummary(text){
-  const title=titleOf(text)
-  const body=clean(text)||(title==='Без названия'?'':title)
+  const source=stripImages(text), scanned=scan(source)
+  const hidden=new Set(scanned.prose.filter(({line})=>/^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->\r?$/.test(line)||line==='<!-- moroshka:completed -->'||/^\[Вложение: [^\]\r\n]+\]\(moroshka-asset:[0-9a-f]{64}\)[ \t]*\r?$/.test(line)).map(({index})=>index))
+  const fallback=scanned.lines.filter((_,index)=>!hidden.has(index)).join('\n').slice(0,32000)
+  const body=clean(text)||fallback
   if(!body.trim())return 'В заметке нет текста.'
   const freq=counts(body)
   return body.split(/(?<=[.!?…])\s+|\n+/u).map(s=>s.trim()).filter(Boolean).slice(0,200)

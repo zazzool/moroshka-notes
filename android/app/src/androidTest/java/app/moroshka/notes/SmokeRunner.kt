@@ -400,6 +400,7 @@ class SmokeRunner : Instrumentation() {
         check(LocalProcessing.metadata(imported).getString("title") == "Текст заметки")
         check(LocalProcessing.summary(imported.text) == "Текст заметки")
         check(LocalProcessing.summary("<!-- moroshka-keep-json-base64: c2VjcmV0 -->") == "В заметке нет текста.")
+        check(LocalProcessing.summary("```\nпример кода\n```").contains("пример кода"))
         val unrelated=Note(java.util.UUID.randomUUID().toString(),"# Лес\n\nДеревья")
         val ranked=LocalProcessing.rank("сон",listOf(unrelated,note)).getJSONArray("notes")
         check(ranked.length()==1&&ranked.getJSONObject(0).getString("id")==note.id)

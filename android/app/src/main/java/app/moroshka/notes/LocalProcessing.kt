@@ -67,7 +67,12 @@ internal object LocalProcessing {
             .put("title",title.ifBlank{"Без названия"}).put("category",category).put("tags",JSONArray(tags))
     }
     fun summary(text:String):String {
-        val body=clean(text).ifBlank{MarkdownMetadata.title(text).takeUnless { it == "Без названия" }.orEmpty()}
+        val body=clean(text).ifBlank {
+            val visible=CalendarBridge.eventDescription(text)
+            val attachmentLines=AttachmentStore.refs(visible).map { "[Вложение: " + it.name + "](moroshka-asset:" + it.id + ")" }.toSet()
+            val prose=MarkdownMetadata.proseLines(visible).map { it.first }.toSet()
+            visible.split('\n').filterIndexed { index, line -> index !in prose || line.trim() !in attachmentLines }.joinToString("\n").take(32000)
+        }
         if(body.isBlank())return "В заметке нет текста."
         val candidates=body.split(Regex("(?<=[.!?…])\\s+|\\n+")).map{it.trim()}.filter{it.isNotBlank()}.take(200)
         val frequencies=counts(body)
