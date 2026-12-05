@@ -135,6 +135,20 @@ def calendar_and_plans_check(origin, browser):
     assert "- [ ] Позвонить врачу" in page.get_by_label("Markdown").input_value()
     expect(page.locator("#saved")).to_have_text("Сохранено на устройстве")
     context.close()
+    dark = browser.new_context(viewport={"width":360,"height":780}, color_scheme="dark")
+    mobile = dark.new_page()
+    mobile.goto(origin)
+    expect(mobile.locator(".brand img")).to_have_attribute("alt", "")
+    mobile.wait_for_function("document.querySelector('.brand img')?.naturalWidth > 0")
+    mobile.get_by_role("button", name="Создать заметку").click()
+    mobile.get_by_label("Markdown").fill("# Встреча\n\n2026-03-08 12:00")
+    mobile.locator("#calendar-add").click()
+    expect(mobile.locator("#calendar-dialog")).to_be_visible()
+    mobile.get_by_label("Календарь", exact=True).focus()
+    assert mobile.get_by_label("Календарь", exact=True).evaluate("e => getComputedStyle(e).outlineStyle !== 'none'")
+    Path("ux-artifacts").mkdir(exist_ok=True)
+    mobile.screenshot(path="ux-artifacts/mobile-dark-calendar.png")
+    dark.close()
 
 
 def history_check(origin, browser):
