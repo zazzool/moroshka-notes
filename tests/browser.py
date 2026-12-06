@@ -1,5 +1,6 @@
 """End-to-end check with Python Playwright and Chromium. No production dependencies."""
 import os
+import re
 import json
 import secrets
 import subprocess
@@ -10,6 +11,10 @@ from playwright.sync_api import sync_playwright, expect
 
 ROOT = Path(__file__).resolve().parents[1]
 KEY = secrets.token_hex(32)
+
+
+def note_content(text):
+    return re.sub(r"<!-- moroshka-note: created=\d+ pinned=[01] favorite=[01] -->\n\n", "", text, count=1)
 
 
 def connect(page):
@@ -39,7 +44,7 @@ def backup_check(origin, browser):
     content = info.value.path().read_bytes()
     payload = json.loads(content)
     assert payload["format"] == "moroshka-notes-backup"
-    assert payload["notes"][0]["text"] == original
+    assert note_content(payload["notes"][0]["text"]) == original
     assert set(payload["notes"][0]) == {"id", "text", "sha256"}
     # Divergent revision: never overwrite. Repeated import is idempotent.
     page.locator("#items button").filter(has_text="Архив").click()
@@ -88,6 +93,43 @@ def attachment_export_check(origin, browser):
     assert archive["version"] == 3 and len(archive["notes"]) == 1
     assert archive["attachments"][0]["id"] == asset_id
     assert base64.b64decode(archive["attachments"][0]["data"]) == b"synthetic file"
+    context.close()
+
+
+def organization_check(origin, browser):
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto(origin)
+    for title in ["Первая", "Вторая"]:
+        page.get_by_role("button", name="Создать заметку").click()
+        page.get_by_label("Markdown").fill("# " + title + "\n\nСодержание")
+        page.get_by_role("button", name="Закрыть редактор").click()
+        page.wait_for_timeout(30)
+    notes = page.locator("#items .note")
+    expect(notes.first).to_contain_text("Вторая")
+    notes.filter(has_text="Первая").click()
+    created = page.locator("#note-dates").inner_text().split(" · ")[0]
+    page.get_by_label("Markdown").fill("# Первая\n\nОтредактированный текст первой заметки")
+    expect(page.locator("#note-dates")).to_contain_text(created)
+    page.get_by_role("button", name="Закрыть редактор").click()
+    expect(notes.first).to_contain_text("Вторая")
+    notes.filter(has_text="Первая").click()
+    page.locator("#pin-note").click()
+    page.locator("#favorite-note").click()
+    page.get_by_role("button", name="Закрыть редактор").click()
+    expect(notes.first).to_contain_text("Первая")
+    page.get_by_role("button", name="Избранное", exact=True).click()
+    expect(notes).to_have_count(1)
+    expect(notes.first).to_contain_text("Первая")
+    page.reload()
+    page.get_by_role("button", name="Избранное", exact=True).click()
+    expect(notes).to_have_count(1)
+    connect(page)
+    other=browser.new_context()
+    second=other.new_page();second.goto(origin);connect(second)
+    second.get_by_role("button", name="Избранное", exact=True).click()
+    expect(second.locator("#items .note").filter(has_text="Первая")).to_have_count(1)
+    other.close()
     context.close()
 
 
@@ -368,7 +410,7 @@ def auto_sync_check(origin, browser):
     def delay_upload(route):
         req = route.request
         data = req.post_data_json if req.method == "PUT" else None
-        if req.method == "PUT" and not sent and data and data.get("text") == original:
+        if req.method == "PUT" and not sent and data and note_content(data.get("text", "")) == original:
             sent.append(req.url)
             page.get_by_label("Markdown").fill(newer)
             assert page.get_by_label("Markdown").is_editable()
@@ -388,9 +430,9 @@ def auto_sync_check(origin, browser):
     ctx.set_offline(False)
     expect(page.locator("#saved")).to_have_text("Синхронизировано", timeout=20000)
     response = ctx.request.get(origin+"/api/notes", headers={"Authorization":"Bearer "+KEY})
-    assert any(n["text"] == offline for n in response.json()["notes"])
+    assert any(note_content(n["text"]) == offline for n in response.json()["notes"])
     # Concurrent remote edit must not overwrite an open editor.
-    remote = next(n for n in response.json()["notes"] if n["text"] == offline)
+    remote = next(n for n in response.json()["notes"] if note_content(n["text"]) == offline)
     server_text = "# Автообмен тест\n\nСерверная редакция"
     reply = ctx.request.put(origin+"/api/notes/"+remote["id"], headers={"Authorization":"Bearer "+KEY},
                             data={"base":remote["revision"],"text":server_text})
@@ -580,7 +622,8 @@ def knowledge_check(origin, browser):
     page.locator("#sync").click()
     expect(page.locator("#saved")).to_have_text("Синхронизировано")
     manifest=ctx.request.get(origin+"/api/sync/manifest",headers={"Authorization":"Bearer "+KEY}).json()
-    source=next(n for n in manifest["notes"] if n["revision"]==__import__("hashlib").sha256((text+"\n\n#авто\n").encode()).hexdigest())
+    stored=page.evaluate("""() => Object.keys(localStorage).filter(k=>k.startsWith('moroshka.note.')).map(k=>JSON.parse(localStorage[k])).find(n=>n.text.includes('# Проверка ИИ'))""")
+    source=next(n for n in manifest["notes"] if n["id"]==stored["id"] and n["revision"]==stored["base"])
     target_text="# Семантическая цель\n\nПохожая заметка"
     target_id=str(__import__("uuid").uuid4())
     target=ctx.request.put(origin+"/api/notes/"+target_id,headers={"Authorization":"Bearer "+KEY},
@@ -753,6 +796,7 @@ def check(origin, directory):
         attachment_export_check(origin, browser)
         calendar_and_plans_check(origin, browser)
         caldav_queue_check(origin, browser)
+        organization_check(origin, browser)
         first, second = browser.new_context(), browser.new_context(viewport={"width": 390, "height": 840})
         a, b = first.new_page(), second.new_page()
         a.goto(origin)
@@ -788,7 +832,7 @@ def check(origin, directory):
         b.locator("#items button").filter(has_text="Река").click()
         b.get_by_label("Markdown").fill("# Река\n\nНеотправленная правка")
         response = first.request.get(origin + "/api/notes", headers={"Authorization": "Bearer " + KEY})
-        remote = next(n for n in response.json()["notes"] if n["text"] == "# Река\n")
+        remote = next(n for n in response.json()["notes"] if note_content(n["text"]) == "# Река\n")
         deleted = first.request.delete(origin + "/api/notes/" + remote["id"],
                                        headers={"Authorization": "Bearer " + KEY}, data={"base": remote["revision"]})
         assert deleted.status == 200

@@ -46,7 +46,9 @@ internal class KnowledgeApi(private val server: String, private val key: String)
             require(heading == null || (heading.isNotBlank() && heading.length <= 120 && heading.none { it.code < 32 }))
             require(tags.size <= 8 && tags.all { validTag.matches(it) })
             require(category == null || category in labels)
-            var updated = if (heading == null) text else MarkdownMetadata.rename(text,heading)
+            val info = if (NoteInfo.has(text)) NoteInfo.get(text) else null
+            val body = NoteInfo.strip(text)
+            var updated = if (heading == null) body else MarkdownMetadata.rename(body,heading)
             if(category!=null){
                 val managed=labels.keys.map{"type-"+it}.toSet()
                 updated=MarkdownMetadata.removeMatching(updated) {
@@ -58,6 +60,7 @@ internal class KnowledgeApi(private val server: String, private val key: String)
                 it.lowercase(java.util.Locale.ROOT) !in labels.keys.map { name -> "type-"+name }
             }
             updated=MarkdownMetadata.addAll(updated,accepted+listOfNotNull(category?.let{"type-"+it}))
+            if (info != null) updated = NoteInfo.put(updated, info)
             require(updated.toByteArray(Charsets.UTF_8).size <= 512 * 1024) { "Предел одной заметки — 512 КиБ" }
             return updated
         }
@@ -65,7 +68,9 @@ internal class KnowledgeApi(private val server: String, private val key: String)
             require(target.isNotBlank() && target.none { it == '[' || it == ']' || it.code < 32 }) { "Название нельзя использовать в вики-ссылке" }
             require(titles.count { it.trim().equals(target.trim(),true) } == 1) { "Название неоднозначно; сначала переименуйте заметку" }
             if (existing.any { it.trim().equals(target.trim(),true) }) return text
-            val result = "[[" + target + "]]\n\n" + text
+            val info = if (NoteInfo.has(text)) NoteInfo.get(text) else null
+            val body = "[[" + target + "]]\n\n" + NoteInfo.strip(text)
+            val result = if (info != null) NoteInfo.put(body, info) else body
             require(result.toByteArray(Charsets.UTF_8).size <= 512 * 1024) { "Предел одной заметки — 512 КиБ" }
             return result
         }

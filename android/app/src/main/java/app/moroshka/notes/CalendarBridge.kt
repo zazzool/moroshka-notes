@@ -71,7 +71,7 @@ internal class CalendarBridge(private val activity: Activity) {
             return (hasDurationHint(noteText) && !hasDurationHint(dateSource)) ||
                 (timeRangeCount(noteText) > 0 && quoteInterval == null)
         }
-        private val importedMetadata = Regex("^<!-- moroshka-(?:(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+|photo: [0-9a-f]{64}) -->\\r?$")
+        private val importedMetadata = Regex("^<!-- moroshka-(?:(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+|photo: [0-9a-f]{64}|note: created=[0-9]{1,16} pinned=[01] favorite=[01]) -->\\r?$")
         /** Keep user Markdown, but do not leak internal import metadata to calendar services. */
         fun eventDescription(text: String): String {
             val source = NoteState.display(PhotoStore.strip(text))

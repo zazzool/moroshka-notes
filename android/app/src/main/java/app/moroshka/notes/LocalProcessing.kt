@@ -36,7 +36,7 @@ internal object LocalProcessing {
     private fun clean(text:String)=MarkdownMetadata.proseLines(PhotoStore.strip(text)).map{it.second.trim()}
         .filter{it.isNotBlank()&&!Regex("^#{1,6}(?:\\s|$)").containsMatchIn(it)&&
             !Regex("^(?:#[\\p{L}\\p{N}_-]+\\s*)+$").matches(it)&&
-            !Regex("^<!-- moroshka-(?:(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+|photo: [0-9a-f]{64}) -->$").matches(it)&&
+            !Regex("^<!-- moroshka-(?:(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+|photo: [0-9a-f]{64}|note: created=[0-9]{1,16} pinned=[01] favorite=[01]) -->$").matches(it)&&
             it!="<!-- moroshka:completed -->"&&
             !Regex("^\\[Вложение: [^]\\r\\n]+]\\(moroshka-asset:[0-9a-f]{64}\\)$").matches(it)}
         .joinToString("\n").take(32000)

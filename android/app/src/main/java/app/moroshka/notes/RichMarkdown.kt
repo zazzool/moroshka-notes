@@ -51,7 +51,7 @@ internal class RichMarkdown(context: Context, design: Design, onLink: (String, S
         private fun label(value: String) = value.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]").replace("\n", " ")
         private fun link(text: String, type: String, value: String) = "[" + label(text) + "](moroshka://" + type + "?value=" + Uri.encode(value) + ")"
         fun prepare(source: String, addresses: Map<String, String>, hideLocations: Boolean = false): String {
-            val text = CaptureText.display(NoteState.display(PhotoStore.strip(source)))
+            val text = CaptureText.display(NoteInfo.strip(NoteState.display(PhotoStore.strip(source))))
             val prose = MarkdownMetadata.proseLines(text).map { it.first }.toSet()
             return text.split('\n').mapIndexed { index, line ->
                 if (index !in prose) line else {
