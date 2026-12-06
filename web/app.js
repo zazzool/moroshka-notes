@@ -1,3 +1,4 @@
+import { enqueueEvent, listEvents, removeEvent, markEventError } from '/calendar-outbox.mjs'
 import { encodeArchive, decodeArchiveBundle, planRestore, maxArchiveBytes } from '/backup.mjs'
 import { pullSnapshot } from '/sync-pull.mjs'
 import { applyProposal, appendLink, categoryLabels, validatePlans, appendSuggestedTask } from '/knowledge.mjs'
@@ -190,6 +191,7 @@ async function startPairing() {
         localStorage.setItem('moroshka.key', token)
         sessionStorage.removeItem('moroshka.key')
         $('settings').close('paired')
+        scheduleCalendarQueue()
         await sync()
         return
       }
@@ -607,14 +609,135 @@ async function semanticDialog(){
   }
   try{await refresh()}catch(e){if(d.active())d.status(e.message)}
 }
+const caldavCacheKey='moroshka.calendar.caldav.v1'
+let calendarSettingsRevision=null,calendarSettingsResume=null,calendarQueueTimer=null,calendarQueueRunning=false,calendarQueueRequested=false,calendarSendingKey=null,calendarBackoff=3000
+function cacheCaldav(status){
+  if(status.configured)localStorage.setItem(caldavCacheKey,JSON.stringify({revision:status.revision,collection:status.collection}))
+  else localStorage.removeItem(caldavCacheKey)
+}
+function cachedCaldav(){
+  try{const c=JSON.parse(localStorage.getItem(caldavCacheKey));return c&&typeof c.revision==='string'&&typeof c.collection==='string'?c:null}catch{return null}
+}
+async function fetchCaldav(){
+  if(!token)throw Error('Сначала подключите сервер Морошки.')
+  const status=await api('/api/calendar/config');cacheCaldav(status);return status
+}
+async function openCaldavSettings(resume=null){
+  if(!token){if(resume){calendarSettingsResume=resume;setTimeout(()=>{if(!$('caldav-settings').open){calendarPending=resume.pending;calendarSettingsResume=null;$('calendar-dialog').showModal()}},0)}throw Error('Сначала подключите сервер Морошки.')}
+  calendarSettingsResume=resume;calendarSettingsRevision=null
+  $('caldav-url').value='';$('caldav-user').value='';$('caldav-password').value=''
+  $('caldav-settings-save').disabled=true;$('caldav-settings-remove').hidden=true
+  for(const id of ['caldav-url','caldav-user','caldav-password'])$(id).disabled=true
+  $('caldav-settings-status').textContent='Загружаем настройки…';$('caldav-settings').showModal()
+  try{
+    const status=await fetchCaldav();if(!$('caldav-settings').open)return
+    calendarSettingsRevision=status.revision;$('caldav-url').value=status.collection||'';$('caldav-user').value=status.username||''
+    $('caldav-settings-remove').hidden=!status.configured
+    $('caldav-settings-status').textContent=status.configured?'Календарь подключён. Для изменения введите пароль заново.':'Укажите адрес и данные доступа к календарю.'
+    for(const id of ['caldav-url','caldav-user','caldav-password'])$(id).disabled=false
+    $('caldav-settings-save').disabled=false
+  }catch(error){if($('caldav-settings').open)$('caldav-settings-status').textContent=error.message}
+}
+async function saveCaldavSettings(){
+  if(calendarSettingsRevision===null)return
+  const button=$('caldav-settings-save');button.disabled=true
+  const data={action:'replace',revision:calendarSettingsRevision,collection:$('caldav-url').value.trim(),username:$('caldav-user').value.trim(),password:$('caldav-password').value}
+  $('caldav-password').value=''
+  try{
+    const status=await api('/api/calendar/config','PUT',data);cacheCaldav(status);calendarSettingsRevision=status.revision
+    $('caldav-settings-remove').hidden=false;$('caldav-settings-status').textContent='Календарь подключён и проверен.'
+    scheduleCalendarQueue();if(calendarSettingsResume)$('caldav-settings').close()
+  }catch(error){$('caldav-settings-status').textContent=error.message}
+  finally{data.password='';button.disabled=false}
+}
+async function removeCaldavSettings(){
+  if(calendarSettingsRevision===null||!confirm('Отключить календарь для всех устройств? События останутся в календаре, а ожидающие — в очереди.'))return
+  $('caldav-settings-remove').disabled=true
+  try{const status=await api('/api/calendar/config','PUT',{action:'remove',revision:calendarSettingsRevision});cacheCaldav(status);calendarSettingsRevision=status.revision;$('caldav-settings-remove').hidden=true;$('caldav-settings-status').textContent='Календарь отключён.'}
+  catch(error){$('caldav-settings-status').textContent=error.message}
+  finally{$('caldav-settings-remove').disabled=false}
+}
+async function updateCalendarQueueUI(){
+  const entries=await listEvents(),blocked=entries.filter(item=>item.error).length
+  $('calendar-queue-indicator').hidden=!entries.length
+  $('calendar-queue-indicator').textContent=entries.length?'Календарь: '+entries.length+' в очереди'+(blocked?', требуют внимания: '+blocked:''):''
+  $('calendar-outbox').textContent='Очередь календаря'+(entries.length?' · '+entries.length:'')
+}
+function scheduleCalendarQueue(delay=0){
+  if(calendarQueueRunning){calendarQueueRequested=true;return}
+  clearTimeout(calendarQueueTimer);calendarQueueTimer=setTimeout(()=>{calendarQueueTimer=null;drainCalendarQueue()},delay)
+}
+async function drainCalendarQueue(){
+  if(calendarQueueRunning||!token||!navigator.onLine)return
+  calendarQueueRunning=true;let retry=false
+  try{
+    while(token&&navigator.onLine){
+      const entry=(await listEvents()).find(item=>!item.error);if(!entry)break
+      calendarSendingKey=entry.key
+      try{
+        const body={noteId:entry.noteId,configRevision:entry.configRevision,title:entry.title,text:entry.text,start:entry.start,end:entry.end}
+        if(entry.copyNonce)body.copyNonce=entry.copyNonce
+        const result=await api('/api/calendar/events','POST',body)
+        if(!result.confirmed)throw Error('Сервер не подтвердил сохранение')
+        await removeEvent(entry.key);calendarBackoff=3000
+        if(selected===entry.noteId)$('saved').textContent=result.existing?'Уже в календаре':'Событие сохранено в календарь'
+      }catch(error){
+        if([400,401,403,409,413].includes(error.status)){await markEventError(entry.key,error.message);if(error.status===401||error.status===403)break}
+        else{retry=true;break}
+      }finally{calendarSendingKey=null;await updateCalendarQueueUI()}
+    }
+  }catch{retry=true}
+  finally{
+    calendarQueueRunning=false
+    if(calendarQueueRequested){calendarQueueRequested=false;scheduleCalendarQueue()}
+    else if(retry&&token){scheduleCalendarQueue(calendarBackoff);calendarBackoff=Math.min(calendarBackoff*2,60000)}
+  }
+}
+async function queueCalendarEvent(source,eventTitle,start,end){
+  currentPinned(source,true)
+  if(!token)throw Error('Сначала подключите сервер Морошки.')
+  let config=cachedCaldav()
+  if(!config){if(!navigator.onLine)throw Error('Сначала подключите календарь при наличии сети.');const status=await fetchCaldav();if(!status.configured)throw Error('Сначала подключите календарь CalDAV.');config=cachedCaldav()}
+  currentPinned(source,true)
+  const result=await enqueueEvent({noteId:source.id,configRevision:config.revision,collection:config.collection,title:eventTitle.trim(),text:source.text,start,end})
+  await updateCalendarQueueUI();$('saved').textContent=result.already?'Событие уже в очереди':'Событие в очереди календаря'
+  scheduleCalendarQueue()
+}
+async function openCalendarOutbox(){
+  const d=knowledgeDialog('Очередь календаря',false);if(!d)return
+  async function refresh(){
+    const entries=await listEvents();if(!d.active())return
+    d.body.replaceChildren();d.status(entries.length?'События хранятся на этом устройстве. Они отправляются, когда приложение открыто и есть сеть. Очистка данных браузера удалит очередь.':'Очередь пуста.')
+    for(const entry of entries){
+      const block=el('div','','linkgroup')
+      block.append(el('strong',entry.title),el('p',new Date(entry.start).toLocaleString('ru-RU')+' — '+new Date(entry.end).toLocaleString('ru-RU')),el('p',entry.error|| (calendarSendingKey===entry.key?'Отправляем…':'Ожидает отправки')))
+      if(entry.error)block.append(knowledgeButton('Проверить и повторить',async()=>{
+        const status=await fetchCaldav();if(!status.configured)throw Error('Сначала подключите календарь.')
+        if(status.revision!==entry.configRevision){
+          if(!confirm('Настройки календаря изменились. Отправить это событие в текущий календарь? Если оно уже сохранилось ранее, возможна копия.'))return
+          await enqueueEvent({...entry,configRevision:status.revision,collection:status.collection});await removeEvent(entry.key)
+        }else await markEventError(entry.key,null)
+        await updateCalendarQueueUI();scheduleCalendarQueue();await refresh()
+      }))
+      block.append(knowledgeButton('Убрать из очереди',async()=>{
+        if(calendarSendingKey===entry.key)throw Error('Дождитесь окончания отправки.')
+        if(!confirm('Убрать событие из очереди? Уже сохранённое событие останется в календаре.'))return
+        await removeEvent(entry.key);await updateCalendarQueueUI();await refresh()
+      }))
+      d.body.append(block)
+    }
+  }
+  await refresh()
+}
 const calendarPreference='moroshka.calendar.destination.v1'
 let calendarPending=null, calendarEndEdited=false
 function savedCalendar(){
-  try{const value=localStorage.getItem(calendarPreference);return ['ics','google'].includes(value)?value:null}catch{return null}
+  try{const value=localStorage.getItem(calendarPreference);return ['ics','google','caldav'].includes(value)?value:null}catch{return null}
 }
 function deliverCalendar(source,eventTitle,start,end,provider){
   currentPinned(source,true)
   const data={title:eventTitle,description:calendarDescription(source.text),start,end}
+  if(provider==='caldav')return queueCalendarEvent(source,eventTitle,start,end)
   if(provider==='google'){
     const link=document.createElement('a');link.href=googleCalendarUrl(data);link.target='_blank';link.rel='noopener noreferrer'
     document.body.append(link);try{link.click()}finally{link.remove()}
@@ -643,7 +766,9 @@ function showCalendarTime(which,output){
   $(output).textContent=formatter.format(new Date(timestamp))
 }
 function showCalendarDestination(){
-  $('calendar-status').textContent=$('calendar-provider').value==='google'?'Сохраните событие в Google Календаре.':'Импортируйте файл в выбранный календарь.'
+  const provider=$('calendar-provider').value
+  $('calendar-configure').hidden=provider!=='caldav'
+  $('calendar-status').textContent=provider==='caldav'?'Событие отправится в подключённый календарь; при отсутствии сети останется в очереди на этом устройстве.':provider==='google'?'Сохраните событие в Google Календаре.':'Импортируйте файл в выбранный календарь.'
 }
 function openCalendar(source,eventTitle,dateSource,force=false){
   currentPinned(source,true)
@@ -658,7 +783,7 @@ function openCalendar(source,eventTitle,dateSource,force=false){
   const ambiguousRange=(ranges>0&&!interval)||hasDurationHint(withoutCaptureTitle)||incompleteExcerpt
   const start=interval?.start??(times.length===1?times[0]:null)
   const end=interval?.end??(start!==null&&!ambiguousRange?start+3600000:null)
-  if(!force&&preferred&&!ambiguousRange&&start!==null&&end!==null&&times.length<=1){deliverCalendar(source,eventTitle,start,end,preferred);return}
+  if(!force&&preferred&&!ambiguousRange&&start!==null&&end!==null&&times.length<=1){const result=deliverCalendar(source,eventTitle,start,end,preferred);if(result?.catch)result.catch(report);return}
   const startValue=start===null?'':toLocalInput(start),endValue=end===null?'':toLocalInput(end)
   calendarPending={source,eventTitle,start,end,startValue,endValue,duration:start!==null&&end!==null?end-start:3600000};calendarEndEdited=ambiguousRange
   $('calendar-event-title').value=eventTitle
@@ -1044,7 +1169,7 @@ function start() {
     if ($('settings').returnValue !== 'save') return
     token = $('key').value.trim(); localStorage.setItem('moroshka.key',token); sessionStorage.removeItem('moroshka.key')
     autoAuthBlocked = false; autoFailures = 0; autoNotBefore = 0
-    if (token) sync(); else { clearTimeout(autoTimer); autoTimer = null; $('status').textContent = 'На этом устройстве' }
+    if (token) { scheduleCalendarQueue(); sync() } else { clearTimeout(autoTimer); autoTimer = null; $('status').textContent = 'На этом устройстве' }
   })
   $('sync').onclick = () => sync().catch(report)
   $('auto-sync').checked = autoEnabled
@@ -1060,14 +1185,16 @@ function start() {
   window.addEventListener('online', () => {
     autoNotBefore = 0; autoFailures = 0
     if (autoEnabled) requestAuto(AUTO_DELAY)
+    scheduleCalendarQueue()
   })
   window.addEventListener('offline', () => {
     if (autoEnabled && !busy) $('status').textContent = 'Офлайн · локальные заметки сохранены'
   })
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') requestAuto(AUTO_DELAY)
+    if (document.visibilityState === 'visible') { requestAuto(AUTO_DELAY); scheduleCalendarQueue() }
   })
   requestAuto(AUTO_DELAY)
+  updateCalendarQueueUI().catch(()=>{}); scheduleCalendarQueue()
   $('export').onclick = async () => {
     try{
       persistEditor()
@@ -1099,7 +1226,8 @@ function start() {
   $('calendar-provider').onchange = showCalendarDestination
   $('calendar-cancel').onclick = () => $('calendar-dialog').close()
   $('calendar-dialog').addEventListener('close',()=>{calendarPending=null})
-  $('calendar-confirm').onclick = () => {
+  $('calendar-confirm').onclick = async () => {
+    $('calendar-confirm').disabled=true
     try{
       const pending=calendarPending;if(!pending)return
       const start=calendarTimeValue('start')
@@ -1108,11 +1236,30 @@ function start() {
       if(end===null||end<=start)throw Error('Укажите однозначное окончание позже начала события.')
       const provider=$('calendar-provider').value, eventTitle=$('calendar-event-title').value.trim()
       if(!eventTitle)throw Error('Введите название события.')
-      deliverCalendar(pending.source,eventTitle,start,end,provider)
+      const result=deliverCalendar(pending.source,eventTitle,start,end,provider)
+      if(result?.then)await result
       try{localStorage.setItem(calendarPreference,provider)}catch{}
       $('calendar-dialog').close()
     }catch(error){$('calendar-status').textContent=error.message}
+    finally{$('calendar-confirm').disabled=false}
   }
+  $('caldav-settings-open').onclick=()=>openCaldavSettings().catch(report)
+  $('calendar-configure').onclick=()=>{
+    const pending=calendarPending;if(!pending)return
+    const snapshot={pending,title:$('calendar-event-title').value,start:$('calendar-time').value,end:$('calendar-end').value,edited:calendarEndEdited}
+    $('calendar-dialog').close();openCaldavSettings(snapshot).catch(report)
+  }
+  $('caldav-settings-cancel').onclick=()=>$('caldav-settings').close()
+  $('caldav-settings').addEventListener('close',()=>{
+    $('caldav-password').value=''
+    const snapshot=calendarSettingsResume;calendarSettingsResume=null
+    if(snapshot){try{currentPinned(snapshot.pending.source,true);calendarPending=snapshot.pending;calendarEndEdited=snapshot.edited;
+      $('calendar-event-title').value=snapshot.title;$('calendar-time').value=snapshot.start;$('calendar-end').value=snapshot.end;
+      $('calendar-provider').value='caldav';showCalendarTime('start','calendar-friendly-time');showCalendarTime('end','calendar-friendly-end');showCalendarDestination();$('calendar-dialog').showModal()}catch(error){report(error)}}
+  })
+  $('caldav-settings-save').onclick=saveCaldavSettings
+  $('caldav-settings-remove').onclick=removeCaldavSettings
+  $('calendar-outbox').onclick=()=>openCalendarOutbox().catch(report)
   $('ai-plans').onclick = suggestPlans
   $('ai-analyze').onclick = analyzeNote
   $('ai-search').onclick = semanticDialog

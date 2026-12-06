@@ -6,11 +6,11 @@
 <nav aria-label="Библиотека"><button class="nav-notes" data-view="notes" aria-current="page">Заметки</button><button class="nav-tasks" data-view="tasks">Задачи</button></nav>
 <details id="library-tools" open><summary>Ещё</summary><div class="library-tool-body">
 <button id="connect">Подключение</button><button id="processing-settings">Обработка заметок и OpenRouter</button><label class="auto-sync-control"><input type="checkbox" id="auto-sync"> Автосинхронизация</label>
-<button id="ai-search">Расширенный поиск</button><button id="trash">Корзина сервера</button>
+<button id="ai-search">Расширенный поиск</button><button id="caldav-settings-open">Свой календарь · CalDAV</button><button id="calendar-outbox">Очередь календаря</button><button id="trash">Корзина сервера</button>
 <button id="import">Импорт .md</button><input id="file" type="file" accept=".md,text/markdown,text/plain" multiple hidden>
 <details class="archive-menu"><summary>Резервные копии</summary><p>Все сохранённые заметки и фотографии в одном JSON. Без ключей подключения; файл не зашифрован.</p><button id="backup-export">Сохранить архив</button><button id="backup-import">Восстановить из архива</button><input id="backup-file" type="file" accept=".json,application/json" hidden></details>
 </div></details>
-<div class="connection"><span id="status" role="status">На этом устройстве</span><button id="sync" aria-label="Синхронизировать">Обмен</button></div></aside>
+<div class="connection"><span id="status" role="status">На этом устройстве</span><span id="calendar-queue-indicator" role="status" hidden></span><button id="sync" aria-label="Синхронизировать">Обмен</button></div></aside>
 <main><div id="feed">
 
 <header><h1 id="heading">Заметки</h1><span id="count"></span></header>
@@ -57,8 +57,14 @@
 <label for="calendar-event-title">Название события</label><input id="calendar-event-title" type="text" maxlength="512" required>
 <label for="calendar-time">Начало · местное время</label><input id="calendar-time" type="datetime-local" required><p id="calendar-friendly-time" aria-live="polite"></p>
 <label for="calendar-end">Окончание · местное время</label><input id="calendar-end" type="datetime-local" required><p id="calendar-friendly-end" aria-live="polite"></p>
-<label for="calendar-provider">Календарь</label><select id="calendar-provider"><option value="ics">Файл .ics · Яндекс, Nextcloud и другие</option><option value="google">Google Календарь</option></select>
+<label for="calendar-provider">Календарь</label><select id="calendar-provider"><option value="ics">Файл .ics · Яндекс, Nextcloud и другие</option><option value="google">Google Календарь</option><option value="caldav">Свой календарь · CalDAV</option></select><button id="calendar-configure" type="button" hidden>Подключить CalDAV</button>
 <p id="calendar-status" role="status">Импортируйте файл в выбранный календарь.</p>
 <div class="row"><button id="calendar-cancel">Отмена</button><button id="calendar-confirm" class="primary">Продолжить</button></div></dialog>
+<dialog id="caldav-settings" aria-labelledby="caldav-settings-title"><h2 id="caldav-settings-title">Свой календарь · CalDAV</h2>
+<p>Укажите адрес конкретного календаря и пароль приложения. Пароль хранится в закрытом файле на вашем сервере и не показывается повторно.</p>
+<label for="caldav-url">HTTPS-адрес календаря</label><input id="caldav-url" type="url" autocomplete="url" placeholder="https://…/calendars/…/" required>
+<label for="caldav-user">Имя пользователя</label><input id="caldav-user" type="text" autocomplete="username" required>
+<label for="caldav-password">Пароль приложения</label><input id="caldav-password" type="password" autocomplete="new-password" required>
+<p id="caldav-settings-status" role="status"></p><div class="row"><button id="caldav-settings-cancel">Закрыть</button><button id="caldav-settings-save" class="primary">Проверить и подключить</button></div><button id="caldav-settings-remove" hidden>Отключить календарь</button></dialog>
 <dialog id="message"><h2 id="msgTitle"></h2><p id="msgText"></p><form method="dialog"><button>Закрыть</button></form></dialog>
 </body></html>

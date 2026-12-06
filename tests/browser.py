@@ -91,6 +91,70 @@ def attachment_export_check(origin, browser):
     context.close()
 
 
+def caldav_queue_check(origin, browser):
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto(origin)
+    connect(page)
+    state = {"configured": False, "revision": "none", "collection": None, "username": None}
+    received = []
+    reject = {"stale": False}
+    def config(route):
+        if route.request.method == "PUT":
+            body = route.request.post_data_json
+            assert body["password"] == "fixture-app-password"
+            state.update(configured=True, revision="test-revision", collection=body["collection"], username=body["username"])
+        route.fulfill(status=200, json=state)
+    def events(route):
+        received.append(route.request.post_data_json)
+        if reject["stale"]:
+            route.fulfill(status=409, json={"error": "Настройки календаря изменились"})
+        else:
+            route.fulfill(status=200, json={"confirmed": True, "existing": False})
+    page.route("**/api/calendar/config", config)
+    page.route("**/api/calendar/events", events)
+    page.locator("#caldav-settings-open").click()
+    expect(page.locator("#caldav-settings-save")).to_be_enabled()
+    page.locator("#caldav-url").fill("https://calendar.example.test/dav/personal/")
+    page.locator("#caldav-user").fill("owner")
+    page.locator("#caldav-password").fill("fixture-app-password")
+    page.locator("#caldav-settings-save").click()
+    expect(page.locator("#caldav-settings-status")).to_contain_text("подключён")
+    assert page.locator("#caldav-password").input_value() == ""
+    assert "fixture-app-password" not in page.evaluate("JSON.stringify(localStorage)")
+    page.locator("#caldav-settings-cancel").click()
+    page.get_by_role("button", name="Создать заметку").click()
+    page.get_by_label("Markdown").fill("# Встреча\n\nВстреча 2026-03-08 12:00–13:30")
+    page.evaluate("navigator.serviceWorker.ready")
+    context.set_offline(True)
+    page.locator("#calendar-add").click()
+    page.locator("#calendar-provider").select_option("caldav")
+    page.locator("#calendar-confirm").click()
+    expect(page.locator("#calendar-queue-indicator")).to_contain_text("1 в очереди")
+    assert received == []
+    page.reload()
+    expect(page.locator("#calendar-queue-indicator")).to_contain_text("1 в очереди")
+    context.set_offline(False)
+    expect(page.locator("#calendar-queue-indicator")).to_be_hidden(timeout=15000)
+    assert len(received) == 1 and received[0]["configRevision"] == "test-revision"
+    assert received[0]["title"] == "Встреча" and "fixture-app-password" not in json.dumps(received)
+    reject["stale"] = True
+    page.locator("#items .note").filter(has_text="Встреча").first.click()
+    page.get_by_label("Markdown").fill("# Вторая встреча\n\n2026-03-09 12:00–13:00")
+    page.locator("#calendar-add").click()
+    expect(page.locator("#calendar-queue-indicator")).to_contain_text("требуют внимания", timeout=15000)
+    assert received[-1]["configRevision"] == "test-revision"
+    reject["stale"] = False
+    state["revision"] = "new-revision"
+    page.get_by_role("button", name="Закрыть редактор").click()
+    page.locator("#calendar-outbox").click()
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="Проверить и повторить").click()
+    expect(page.locator("#calendar-queue-indicator")).to_be_hidden(timeout=15000)
+    assert received[-1]["configRevision"] == "new-revision"
+    context.close()
+
+
 def calendar_and_plans_check(origin, browser):
     context = browser.new_context(accept_downloads=True)
     page = context.new_page()
@@ -688,6 +752,7 @@ def check(origin, directory):
         backup_check(origin, browser)
         attachment_export_check(origin, browser)
         calendar_and_plans_check(origin, browser)
+        caldav_queue_check(origin, browser)
         first, second = browser.new_context(), browser.new_context(viewport={"width": 390, "height": 840})
         a, b = first.new_page(), second.new_page()
         a.goto(origin)

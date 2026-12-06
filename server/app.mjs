@@ -8,6 +8,7 @@ import { openRouterConfig } from './openrouter-config.mjs'
 import { mcpResponse } from './mcp.mjs'
 import { openMedia } from './media.mjs'
 import { openAttachments } from './attachments.mjs'
+import { openCaldav } from './caldav.mjs'
 import { maxAttachmentBytes, attachmentRefs } from '../web/attachment-format.mjs'
 
 const assets = new Map([
@@ -16,6 +17,7 @@ const assets = new Map([
   ['/sync-pull.mjs', ['sync-pull.mjs', 'text/javascript']],
   ['/knowledge.mjs', ['knowledge.mjs', 'text/javascript']],
   ['/calendar.mjs', ['calendar.mjs', 'text/javascript']],
+  ['/calendar-outbox.mjs', ['calendar-outbox.mjs', 'text/javascript']],
   ['/markdown.mjs', ['markdown.mjs', 'text/javascript']],
   ['/processing.mjs',['processing.mjs','text/javascript']], ['/local-ocr.mjs',['local-ocr.mjs','text/javascript']],
   ['/media-format.mjs', ['media-format.mjs', 'text/javascript']],
@@ -66,6 +68,7 @@ export function application(options, request = fetch) {
   const vault = openVault(dir)
   const media = openMedia(dir)
   const attachments = openAttachments(dir)
+  const calendar = openCaldav({dir,request})
   const configuration = openRouterConfig({dir,key:openrouterKey,model,embeddingModel,visionModel,request})
   const ai = intelligence({vault,dir,configuration,media,request})
   // Pairing requests are short-lived and live only in this process.
@@ -245,6 +248,19 @@ export function application(options, request = fetch) {
           const removed=vault.remove(id,base)
           ai.invalidate(id)
           return json(res, 200, removed)
+        }
+        if (pathname==='/api/calendar/config') {
+          if (!sameOrigin(req)) throw new ApiError(403,'Origin отклонён')
+          if (get) return json(res,200,calendar.status())
+          if (req.method==='PUT') return json(res,200,await calendar.update(await payload(req)))
+        }
+        if (req.method==='POST' && pathname==='/api/calendar/config/test') {
+          if (!sameOrigin(req)) throw new ApiError(403,'Origin отклонён')
+          return json(res,200,await calendar.testConnection())
+        }
+        if (req.method==='POST' && pathname==='/api/calendar/events') {
+          if (!sameOrigin(req)) throw new ApiError(403,'Origin отклонён')
+          return json(res,200,await calendar.add(await payload(req)))
         }
         if (pathname==='/api/ai/config') {
           if(get)return json(res,200,configuration.status())
