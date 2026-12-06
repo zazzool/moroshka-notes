@@ -60,7 +60,7 @@ export function linksOf(text){
       // Don't interpret a code span nested in a candidate as a changed target.
       const raw=line.slice(m.index,m.index+m[0].length)
       if(raw!==m[0])continue
-      const target=m[1].trim()
+      const target=m[1].split('|',1)[0].split('#',1)[0].trim()
       if(target)links.push(target)
     }
   }

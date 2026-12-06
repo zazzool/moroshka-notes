@@ -1,9 +1,19 @@
 import {scan,titleOf,tagsOf,linksOf} from './markdown.mjs'
+import {attachmentRefs} from './attachment-format.mjs'
 
 export const maxImageBytes=2*1024*1024
 export const maxImageSide=2400
 export const imageId=/^[0-9a-f]{64}$/
 const reference=/^!\[Фото\]\(moroshka-media:([0-9a-f]{64})\)[ \t]*\r?$/
+const completion='<!-- moroshka:completed -->\n\n'
+const imagePrefix=/^(?:!\[Фото\]\(moroshka-media:[0-9a-f]{64}\)\n)+\n/
+const completionPosition=text=>text.match(imagePrefix)?.[0].length||0
+export const isCompleted=text=>text.startsWith(completion,completionPosition(text))
+export function setCompleted(text,done){
+  const at=completionPosition(text), original=isCompleted(text)?text.slice(0,at)+text.slice(at+completion.length):text
+  const pos=completionPosition(original)
+  return done?original.slice(0,pos)+completion+original.slice(pos):original
+}
 export function imageRefs(text){
   return [...new Set(scan(text).prose.map(({line})=>line.match(reference)?.[1]).filter(Boolean))]
 }
@@ -25,8 +35,9 @@ export function appendImage(text,id){
   return imageRefs(text).includes(id)?text:composeImages(stripImages(text),[...imageRefs(text),id])
 }
 export function feedContent(text){
-  const body=scan(text).prose.map(({line})=>line.trim())
-    .filter(line=>line&&!/^#{1,6}(?:\s|$)/.test(line)&&!reference.test(line)&&!/^(?:#[\p{L}\p{N}_-]+\s*)+$/u.test(line))
+  const attachments=new Map(attachmentRefs(text).map(({id,name})=>['[Вложение: '+name+'](moroshka-asset:'+id+')','📎 '+name]))
+  const body=scan(setCompleted(text,false)).prose.map(({line})=>line.trim()).map(line=>attachments.get(line)||line)
+    .filter(line=>line&&!/^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->$/.test(line)&&!/^#{1,6}(?:\s|$)/.test(line)&&!reference.test(line)&&!/^(?:#[\p{L}\p{N}_-]+\s*)+$/u.test(line))
     .join(' ').replace(/\[\[([^\]]+)\]\]/g,'$1').replace(/\s+/g,' ').trim()
   const title=titleOf(text)
   return {body:body|| (title!=='Без названия'?title:imageRefs(text).length?'Фотозаметка':'Пустая заметка'),

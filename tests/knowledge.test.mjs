@@ -70,6 +70,47 @@ test('AI proposals are explicit, validated, revision pinned and never mutate Mar
   assert.equal(calls.length,before)
 })
 
+test('task and event suggestions require consent, cite source and preserve the note',async t=>{
+  const {api,add,calls,setOverride}=await fixture(t)
+  const n=await add('# План\n\nПозвонить врачу. Встреча в пятницу.')
+  const input={id:n.id,revision:n.revision}
+  assert.equal((await api('/api/ai/plans','POST',input)).status,400)
+  assert.equal(calls.length,0)
+  setOverride(()=>Response.json({choices:[{message:{content:JSON.stringify({items:[
+    {kind:'task',title:'Позвонить врачу',quote:'Позвонить врачу'},
+    {kind:'event',title:'Встреча',quote:'Встреча в пятницу'}]})}}]}))
+  const result=await (await api('/api/ai/plans','POST',{...input,consent:true})).json()
+  assert.equal(result.items.length,2)
+  assert.equal((await (await api('/api/notes')).json()).notes[0].text,n.text)
+  setOverride(()=>Response.json({choices:[{message:{content:JSON.stringify({items:[{kind:'event',title:'Выдумка',quote:'не было'}]})}}]}))
+  assert.equal((await api('/api/ai/plans','POST',{...input,consent:true})).status,502)
+  await add('# Изменено',n.id,n.revision)
+  assert.equal((await api('/api/ai/plans','POST',{...input,consent:true})).status,409)
+})
+
+test('AI excludes imported metadata, keeps code examples and grounds suggestions in the original',async t=>{
+  const {api,add,calls,setOverride}=await fixture(t)
+  const hidden='<!-- moroshka-keep-json-base64: '+Buffer.from('synthetic private export').toString('base64')+' -->'
+  const text=hidden+'\n\n# План\n\nПозвонить врачу\n\n```\n'+hidden+'\n```'
+  const n=await add(text), input={id:n.id,revision:n.revision,consent:true}
+  const result=await (await api('/api/ai/analyze','POST',input)).json()
+  assert.equal(result.truncated,false)
+  const sent=calls.at(-1).body.messages[1].content
+  assert.ok(sent.startsWith('\n# План'))
+  assert.ok(sent.includes('```\n'+hidden+'\n```'))
+  assert.equal(sent.split(hidden).length,2)
+  setOverride(()=>Response.json({choices:[{message:{content:JSON.stringify({items:[{kind:'task',title:'Позвонить',quote:'Позвонить врачу'}]})}}]}))
+  assert.equal((await api('/api/ai/plans','POST',input)).status,200)
+  assert.equal(calls.at(-1).body.messages[1].content,sent)
+  setOverride(null)
+  await api('/api/ai/index','POST',{notes:[{id:n.id,revision:n.revision}],consent:true})
+  assert.equal(calls.at(-1).body.input[0],sent)
+  assert.equal((await (await api('/api/notes')).json()).notes[0].text,text)
+  const split=await add('# Раздел\n'+hidden+'\nДействие')
+  setOverride(()=>Response.json({choices:[{message:{content:JSON.stringify({items:[{kind:'task',title:'Действие',quote:'# Раздел\nДействие'}]})}}]}))
+  assert.equal((await api('/api/ai/plans','POST',{id:split.id,revision:split.revision,consent:true})).status,502)
+})
+
 test('semantic index requires consent, reuses exact revisions and hides stale/deleted vectors',async t=>{
   const {api,add,calls,dir}=await fixture(t)
   const a=await add('# Сон\nБессонница'),b=await add('# Спать\nсон'),c=await add('# Сад\nРастения')
@@ -137,6 +178,7 @@ test('MCP modern and legacy read-only tools have an independent bearer scope',as
 })
 
 test('accept only explicit metadata; preserve the original source and reject ambiguous links',()=>{
+  assert.deepEqual(linksOf('[[Цель|подпись]] и [[Другая#Раздел|ещё]]'), ['Цель','Другая'])
   const original='# Old\n\nBody\n\n#existing\n'
   assert.equal(applyProposal(original,{title:'$&',tags:['existing','new'],category:'idea'}),'# $&\n\nBody\n\n#existing\n\n#new #type-idea\n')
   assert.equal(applyProposal(original,{}),original)
@@ -188,4 +230,20 @@ test('summary requires explicit consent and uses the same privacy routing and bo
   assert.equal((await api('/api/summary','POST',{...input,consent:true})).status,502)
   const current=(await (await api('/api/notes')).json()).notes[0]
   assert.equal(current.text,n.text)
+})
+
+test('client validates proposed actions and never hides tasks inside open code fences',async()=>{
+  const {validatePlans,appendSuggestedTask}=await import('../web/knowledge.mjs')
+  const source={id:'a',base:'revision',text:'# План\n\nПозвонить врачу'}
+  const valid={id:'a',revision:'revision',items:[{kind:'task',title:'Позвонить',quote:'Позвонить врачу'}]}
+  assert.deepEqual(validatePlans(source,valid),[{kind:'task',title:'Позвонить',quote:'Позвонить врачу'}])
+  assert.throws(()=>validatePlans(source,{...valid,revision:'old'}),/редакц/)
+  assert.throws(()=>validatePlans(source,{...valid,items:[{...valid.items[0],quote:'не было'}]}),/исходной/)
+  assert.throws(()=>validatePlans(source,{...valid,items:[{...valid.items[0],title:'a\n- [ ] injected'}]}),/исходной/)
+  const updated=appendSuggestedTask(source.text,'Позвонить')
+  assert.ok(updated.startsWith(source.text)&&updated.endsWith('- [ ] Позвонить\n'))
+  assert.equal(appendSuggestedTask(updated,'Позвонить'),updated)
+  const windows='# План\r\n\r\n- [ ] Позвонить\r\n'
+  assert.equal(appendSuggestedTask(windows,'Позвонить'),windows)
+  assert.throws(()=>appendSuggestedTask('# Код\n\n```\nпример','Действие'),/блок кода/)
 })

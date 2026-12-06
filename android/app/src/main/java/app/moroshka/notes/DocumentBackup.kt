@@ -15,6 +15,11 @@ class DocumentBackup(private val context: Context) {
     private val resolver = context.contentResolver
     private val pattern = Regex("^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})_([0-9]{13})_[0-9a-f]{8}_([0-9a-f]{64})\\.md$")
     val configured: Boolean get() = prefs.getString("tree", null) != null
+    val ready: Boolean get() {
+        val stored = prefs.getString("tree", null) ?: return false
+        val uri = runCatching { Uri.parse(stored) }.getOrNull() ?: return false
+        return resolver.persistedUriPermissions.any { it.uri == uri && it.isReadPermission && it.isWritePermission }
+    }
     private fun tree(): Uri = Uri.parse(requireNotNull(prefs.getString("tree", null)))
 
     fun connect(uri: Uri, vault: Vault) {
@@ -24,13 +29,14 @@ class DocumentBackup(private val context: Context) {
         val stored = versions(uri)
         val removed = removedItems(uri)
         restorePhotos(uri, vault.photos)
-        for ((id, value) in removed) {
-            vault.restoreDeleted(Note(id, value.getString("text")))
-        }
+        restoreAttachments(uri, vault.attachments)
         val live = stored.filter { it.id !in removed }.groupBy { it.id }.map { (id, entries) ->
             val latest = entries.maxWith(compareBy<Version> { it.time }.thenBy { it.text })
             Note(id, latest.text)
         }
+        val deleted = removed.map { (id, value) -> Note(id, value.getString("text")) }
+        for (note in live + deleted) for (ref in AttachmentStore.refs(note.text)) requireNotNull(vault.attachments.read(ref.id)) { "В папке отсутствует вложение заметки" }
+        for (note in deleted) vault.restoreDeleted(note)
         vault.restoreFolderNotes(live)
         check(prefs.edit().putString("tree", uri.toString()).commit())
         for (note in vault.all()) save(note)
@@ -130,6 +136,44 @@ class DocumentBackup(private val context: Context) {
             requireNotNull(resolver.openOutputStream(doc,"w")).use{it.write(data);it.flush()}
         }
     }
+    private fun attachmentDocuments(uri: Uri): Map<String, Uri> {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+        val result = linkedMapOf<String, Uri>()
+        val pattern = Regex("moroshka-asset-([0-9a-f]{64})\\.bin")
+        requireNotNull(resolver.query(children, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = pattern.matchEntire(cursor.getString(0) ?: "")?.groupValues?.get(1) ?: continue
+                result[id] = DocumentsContract.buildDocumentUriUsingTree(uri, cursor.getString(1))
+            }
+        }
+        return result
+    }
+    private fun restoreAttachments(uri: Uri, store: AttachmentStore) {
+        for ((id, doc) in attachmentDocuments(uri)) {
+            val data = requireNotNull(resolver.openInputStream(doc)).use { PhotoStore.bounded(it, AttachmentStore.maxBytes) }
+            store.save(data, id)
+        }
+    }
+    private fun saveAttachments(uri: Uri, text: String) {
+        val refs = AttachmentStore.refs(text).map { it.id }.distinct()
+        if (refs.isEmpty()) return
+        val store = AttachmentStore(context)
+        val existing = attachmentDocuments(uri)
+        val root = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+        for (id in refs) {
+            val data = requireNotNull(store.read(id)) { "В папке не сохранено вложение" }
+            val old = existing[id]
+            if (old != null) {
+                val previous = requireNotNull(resolver.openInputStream(old)).use { PhotoStore.bounded(it, AttachmentStore.maxBytes) }
+                AttachmentStore.verify(id, previous)
+                continue
+            }
+            val doc = requireNotNull(DocumentsContract.createDocument(resolver, root, "application/octet-stream", "moroshka-asset-" + id + ".bin"))
+            requireNotNull(resolver.openOutputStream(doc, "w")).use { it.write(data); it.flush() }
+            val written = requireNotNull(resolver.openInputStream(doc)).use { PhotoStore.bounded(it, AttachmentStore.maxBytes) }
+            AttachmentStore.verify(id, written)
+        }
+    }
     fun clearDeletion(id: String) {
         if (!configured) return
         val uri = tree()
@@ -156,6 +200,7 @@ class DocumentBackup(private val context: Context) {
         if (!configured) return
         val uri = tree()
         savePhotos(uri,note.text)
+        saveAttachments(uri,note.text)
         val bytes = note.text.toByteArray(Charsets.UTF_8)
         val hash = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
         val root = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))

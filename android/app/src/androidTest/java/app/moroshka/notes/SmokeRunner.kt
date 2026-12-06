@@ -86,6 +86,9 @@ class SmokeRunner : Instrumentation() {
             runOnMainSync {
                 val root = activity.window.decorView
                 check(find(root) { it.tag == "homeHero" } == null)
+                check(!DocumentBackup(targetContext).ready)
+                check(find(root) { it.tag == "backupProtection" } != null)
+                check(find(root) { it is Button && it.text.toString() == "Выбрать папку" } != null)
                 for (description in listOf("Поиск", "Действия библиотеки")) {
                     val icon = requireNotNull(find(root) { it is android.widget.ImageButton && it.contentDescription == description })
                     check((icon as android.widget.ImageButton).scaleType == android.widget.ImageView.ScaleType.CENTER)
@@ -393,6 +396,11 @@ class SmokeRunner : Instrumentation() {
         val proposal=LocalProcessing.metadata(note)
         check(proposal.getString("category")=="task")
         check(LocalProcessing.summary(note.text).contains("Сон"))
+        val imported = Note(java.util.UUID.randomUUID().toString(), "<!-- moroshka-keep-json-base64: c2VjcmV0 -->\n\n# Название\n\nТекст заметки")
+        check(LocalProcessing.metadata(imported).getString("title") == "Текст заметки")
+        check(LocalProcessing.summary(imported.text) == "Текст заметки")
+        check(LocalProcessing.summary("<!-- moroshka-keep-json-base64: c2VjcmV0 -->") == "В заметке нет текста.")
+        check(LocalProcessing.summary("```\nпример кода\n```").contains("пример кода"))
         val unrelated=Note(java.util.UUID.randomUUID().toString(),"# Лес\n\nДеревья")
         val ranked=LocalProcessing.rank("сон",listOf(unrelated,note)).getJSONArray("notes")
         check(ranked.length()==1&&ranked.getJSONObject(0).getString("id")==note.id)
@@ -413,10 +421,285 @@ class SmokeRunner : Instrumentation() {
         return "Local-processing-and-Cyrillic-OCR-ok"
     }
 
+    private fun noteReadingFixture(): String {
+        val source = "# Просмотр " + java.util.UUID.randomUUID() + "\n\nТекст **жирный** [[Связь]] #тема\n\nМесто записи: 0.000000, 0.000000"
+        val marked = NoteState.setCompleted(source, true)
+        check(MarkdownMetadata.links("[[Цель|подпись]] [[Другая#Раздел|ещё]]") == listOf("Цель", "Другая"))
+        check(MarkdownMetadata.removeLink("[[Цель|подпись]]", "Цель") == "подпись")
+        check(CalendarBridge.explicitTimes("Встреча 2026-03-08 12:00").size == 1)
+        check(CalendarBridge.explicitTimes("Встреча 2026-02-31 12:00").isEmpty())
+        check(CalendarBridge.explicitTimes("Встреча 2026-03-08T12:00Z").single() == java.time.Instant.parse("2026-03-08T12:00:00Z").toEpochMilli())
+        check(CalendarBridge.explicitTimes("2026-03-08 12:00 UTC").single() == java.time.Instant.parse("2026-03-08T12:00:00Z").toEpochMilli())
+        check(CalendarBridge.explicitTimes("2026-03-08 12:00 UTC+03").isEmpty())
+        check(CalendarBridge.explicitTimes("2026-03-08 12:00 MSK").isEmpty())
+        check(CalendarBridge.explicitTimes("8 марта 2026 года, полдень UTC").isEmpty())
+        check(CalendarBridge.explicitTimes("```\n2026-03-08 12:00\n```").isEmpty())
+        check(CalendarBridge.explicitTimes("`2026-03-08 12:00`").isEmpty())
+        val originalTimeZone = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/New_York"))
+            check(CalendarBridge.localMillis(2026, 3, 8, 2, 30) == null)
+            check(CalendarBridge.localMillis(2026, 11, 1, 1, 30) == null)
+            check(CalendarBridge.explicitTimes("2026-11-01 01:30").isEmpty())
+            check(CalendarBridge.explicitTimes("2026-11-01T01:30-04:00").single() == java.time.Instant.parse("2026-11-01T05:30:00Z").toEpochMilli())
+        } finally { java.util.TimeZone.setDefault(originalTimeZone) }
+        check(CalendarBridge.explicitTimes("Встреча 8 марта 2026 года, полдень").size == 1)
+        check(CalendarBridge.explicitTimes("Встреча 8 марта в 12:00").isEmpty())
+        check(CalendarBridge.explicitTimes("2026-03-08 12:00 и 2026-03-09 15:30").size == 2)
+        val interval = CalendarBridge.explicitIntervals("Встреча 2026-03-08 12:00–13:30").single()
+        check(interval.end - interval.start == 5400000L)
+        check(CalendarBridge.explicitIntervals("8 марта 2026 года, 12:00 до 13:30").single() == interval)
+        check(CalendarBridge.explicitIntervals("2026-03-08 23:00–01:00").isEmpty())
+        check(CalendarBridge.timeRangeCount("2026-03-08T12:00-03:00") == 0)
+        check(CalendarBridge.timeRangeCount("2026-03-08T12:00Z–2026-03-08T13:30Z") == 1)
+        check(CalendarBridge.timeRangeCount("`12:00–13:30`") == 0)
+        check(CalendarBridge.timeRangeCount("12:00 to 13:30") == 1)
+        check(CalendarBridge.timeRangeCount("8 марта 2026 года, полдень до 14:00") == 1)
+        check(CalendarBridge.timeRangeCount("2026-03-08 12:00 до 14") == 1)
+        check(CalendarBridge.hasDurationHint("Встреча на 2 часа"))
+        check(CalendarBridge.hasDurationHint("Встреча длится 2 часа"))
+        check(CalendarBridge.hasDurationHint("Встреча на полчаса"))
+        check(CalendarBridge.hasDurationHint("Встреча длится 2 ч."))
+        check(CalendarBridge.hasDurationHint("event lasts 2 days"))
+        check(CalendarBridge.hasDurationHint("meeting for half an hour"))
+        check(!CalendarBridge.hasDurationHint("`на 2 часа`"))
+        check(CalendarBridge.needsEndReview("2026-03-08 12:00 на 2 часа", "2026-03-08 12:00"))
+        check(CalendarBridge.needsEndReview("2026-03-08 12:00–13:30", "2026-03-08 12:00"))
+        check(!CalendarBridge.needsEndReview("2026-03-08 12:00–13:30", "2026-03-08 12:00–13:30"))
+        check(CalendarBridge.explicitIntervals("2026-03-08 12:00 to 13:30").single() == interval)
+        val planNote = Note(java.util.UUID.randomUUID().toString(), "# План\n\nПозвонить врачу")
+        fun planReply(quote: String, revision: String = KnowledgeApi.revision(planNote.text)) = org.json.JSONObject()
+            .put("id", planNote.id).put("revision", revision)
+            .put("items", org.json.JSONArray().put(org.json.JSONObject().put("kind", "task").put("title", "Позвонить").put("quote", quote)))
+        val suggestion = PlanSuggestions.parse(planNote, planReply("Позвонить врачу")).single()
+        val share = PlanSuggestions.share(suggestion)
+        check(share.action == Intent.ACTION_SEND && share.getStringExtra(Intent.EXTRA_TEXT) == "Позвонить\n\nПозвонить врачу")
+        check(runCatching { PlanSuggestions.parse(planNote, planReply("Выдуманный текст")) }.isFailure)
+        check(runCatching { PlanSuggestions.parse(planNote, planReply("Позвонить врачу", "0".repeat(64))) }.isFailure)
+        val location = "0.000000,0.000000"
+        val rendered = NotePresentation.render(source, Color.MAGENTA, mapOf(location to "Примерный адрес")) { _, _ -> }
+        check("📍 Примерный адрес" in rendered && location !in rendered)
+        val fallback = NotePresentation.render(source, Color.MAGENTA) { _, _ -> }
+        check("Открыть место на карте" in fallback)
+        val prepared = RichMarkdown.prepare("# Заголовок\n\n[[Цель|подпись]] #метка\n\n```\n[[не ссылка]] #код\n```", emptyMap())
+        check("moroshka://note?value=" in prepared && "moroshka://tag?value=" in prepared)
+        check("```\n[[не ссылка]] #код\n```" in prepared)
+        check(NoteState.completed(marked) && NoteState.display(marked) == source)
+        check(NoteState.completed(MarkdownMetadata.add(marked, "другое")))
+        check(NoteState.setCompleted(marked, false) == source)
+        val withPhoto = PhotoStore.compose(source, listOf("a".repeat(64)))
+        check(NoteState.display(NoteState.setCompleted(withPhoto, true)) == withPhoto)
+        fun zip(entries: Map<String, ByteArray>): ByteArray {
+            val out = java.io.ByteArrayOutputStream()
+            java.util.zip.ZipOutputStream(out).use { archive -> entries.forEach { (name, value) ->
+                archive.putNextEntry(java.util.zip.ZipEntry(name)); archive.write(value); archive.closeEntry()
+            } }
+            return out.toByteArray()
+        }
+        val bitmap = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        val imageBytes = java.io.ByteArrayOutputStream().also { bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        bitmap.recycle()
+        val pngBitmap = android.graphics.Bitmap.createBitmap(64, 32, android.graphics.Bitmap.Config.ARGB_8888)
+        val pngBytes = java.io.ByteArrayOutputStream().also { pngBitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        pngBitmap.recycle()
+        val attachmentStore = AttachmentStore(targetContext)
+        val pngId = attachmentStore.save(pngBytes)
+        val preview = requireNotNull(attachmentStore.thumbnail(pngId, 16))
+        check(preview.width <= 32 && preview.height <= 32)
+        preview.recycle()
+        check(attachmentStore.read(pngId)!!.contentEquals(pngBytes))
+        val keep = """{"title":"Keep","textContent":"Текст Keep","listContent":[{"text":"Проверить","isChecked":true}],"labels":[{"name":"важное"}],"attachments":[{"filePath":"photo.jpg"}]}"""
+        val archive = zip(mapOf("folder/one.md" to "# Один\n\n[Два](two.md) [Подпись](two.md) [[two|Псевдоним]]\n\n![Тест](photo.jpg)\n\n[Документ](file.pdf)\n\n```\n[Два](two.md)\n```".toByteArray(), "folder/two.md" to "# Два\n\nТекст".toByteArray(), "folder/keep.json" to keep.toByteArray(), "folder/photo.jpg" to imageBytes, "folder/image.png" to "image".toByteArray(), "folder/file.pdf" to "synthetic pdf".toByteArray()))
+        val imported = MarkdownImport.parse(archive.inputStream())
+        check(imported.notes.size == 4 && imported.unsupported == 0 && imported.unresolved == 0)
+        check(imported.notes.single { it.title == "Один" }.links == listOf("Два", "Два", "Два"))
+        check("[[Два|Подпись]]" in imported.notes.single { it.title == "Один" }.text)
+        check("[[Два|Псевдоним]]" in imported.notes.single { it.title == "Один" }.text)
+        check(imported.images.size == 1 && PhotoStore.refs(imported.notes.single { it.title == "Один" }.text).single() in imported.images)
+        val attachmentRef = AttachmentStore.refs(imported.notes.single { it.title == "Один" }.text).single()
+        val attachmentPreview = PhotoStore.preview(AttachmentStore.declaration(attachmentRef.id, attachmentRef.name))
+        check(attachmentPreview == "📎 file.pdf" && attachmentRef.id !in attachmentPreview)
+        check(attachmentRef.name == "file.pdf" && imported.attachments[attachmentRef.id]!!.contentEquals("synthetic pdf".toByteArray()))
+        val attachmentArchive = BackupArchive.encode(imported.notes, { imported.images[it] }, { imported.attachments[it] })
+        check(BackupArchive.decodeBundle(attachmentArchive).attachments[attachmentRef.id]!!.contentEquals("synthetic pdf".toByteArray()))
+        check(AttachmentStore.refs(imported.notes.single { it.title == "Файлы из архива" }.text).size == 1)
+        val keepNote = imported.notes.single { it.title == "Keep" }
+        check("- [x] Проверить" in keepNote.text && "#важное" in keepNote.text && PhotoStore.refs(keepNote.text).single() in imported.images)
+        check("moroshka-keep-json-base64" !in NotePresentation.render(keepNote.text, Color.MAGENTA) { _, _ -> }.toString())
+        check("```\n[Два](two.md)\n```" in imported.notes.single { it.title == "Один" }.text)
+        check(MarkdownImport.parse(archive.inputStream()).notes == imported.notes)
+        check(BackupArchive.decode(BackupArchive.encode(imported.notes, { imported.images[it] }, { imported.attachments[it] })).map { it.note } == imported.notes)
+        val roamSource = """[{"title":"Roam","children":[{"string":"Root [[Цель]]","children":[{"string":"Child"}]}]}]"""
+        val roam = MarkdownImport.parse(zip(mapOf("roam.json" to roamSource.toByteArray())).inputStream())
+        check(roam.notes.single().title == "Roam" && "  - Child" in roam.notes.single().text && "Цель" in roam.notes.single().links)
+        check(roam.attachments[AttachmentStore.refs(roam.notes.single().text).single().id]!!.contentEquals(roamSource.toByteArray()))
+        val csvSource = "Name,Details\r\nAlpha,\"first, second\"\r\nBeta,\"line one\nline two\""
+        val csv = MarkdownImport.parse(zip(mapOf("folder/Table.csv" to csvSource.toByteArray())).inputStream())
+        check(csv.notes.single().title == "Table" && "first, second" in csv.notes.single().text && "line one line two" in csv.notes.single().text)
+        check(csv.attachments[AttachmentStore.refs(csv.notes.single().text).single().id]!!.contentEquals(csvSource.toByteArray()))
+        check(runCatching { CsvImport.markdown("name\n\"unclosed", "bad.csv") }.isFailure)
+        val htmlSource = "<html><body><h1>Страница</h1><p>Текст <b>важный</b></p></body></html>"
+        val html = MarkdownImport.parse(zip(mapOf("folder/page.html" to htmlSource.toByteArray())).inputStream())
+        val htmlNote = html.notes.single()
+        check(htmlNote.title == "Страница" && "Текст" in htmlNote.text)
+        val htmlRef = AttachmentStore.refs(htmlNote.text).single()
+        check(html.attachments[htmlRef.id]!!.contentEquals(htmlSource.toByteArray()))
+        check(runCatching { MarkdownImport.parse(zip(mapOf("../bad.md" to "bad".toByteArray())).inputStream()) }.isFailure)
+        val md5 = java.security.MessageDigest.getInstance("MD5").digest(imageBytes).joinToString("") { "%02x".format(it) }
+        val enml = """<?xml version="1.0"?><!DOCTYPE en-note SYSTEM "http://xml.evernote.com/pub/enml2.dtd"><en-note><div><b>Пример</b></div><div><en-todo checked="true"/>Задача</div><en-media type="image/jpeg" hash="$md5"/></en-note>"""
+        val enex = """<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE en-export SYSTEM "http://xml.evernote.com/pub/evernote-export4.dtd"><en-export><note><title>Evernote</title><created>20260308T120000Z</created><content><![CDATA[$enml]]></content><tag>важное</tag><resource><data encoding="base64">${Base64.encodeToString(imageBytes, Base64.NO_WRAP)}</data><mime>image/jpeg</mime></resource></note></en-export>"""
+        val ever = EvernoteImport.parse(enex.byteInputStream(), "Evernote.enex")
+        check(ever.notes.single().title == "Evernote" && ever.images.size == 1 && ever.unsupported == 0)
+        check("Задача" in ever.notes.single().text && "#важное" in ever.notes.single().text)
+        val fileBytes = "synthetic evernote file".toByteArray()
+        val fileMd5 = java.security.MessageDigest.getInstance("MD5").digest(fileBytes).joinToString("") { "%02x".format(it) }
+        val fileEnml = "<en-note><en-media type=\"application/pdf\" hash=\"$fileMd5\"/></en-note>"
+        val fileEnex = """<en-export><note><title>File</title><content><![CDATA[$fileEnml]]></content><resource><data encoding="base64">${Base64.encodeToString(fileBytes, Base64.NO_WRAP)}</data><mime>application/pdf</mime><resource-attributes><file-name>file.pdf</file-name></resource-attributes></resource></note></en-export>"""
+        val everFile = EvernoteImport.parse(fileEnex.byteInputStream(), "file.enex")
+        val fileRef = AttachmentStore.refs(everFile.notes.single().text).single()
+        check(fileRef.name == "file.pdf" && everFile.attachments[fileRef.id]!!.contentEquals(fileBytes))
+
+        check(PhotoStore.refs(ever.notes.single().text).single() in ever.images)
+        check("moroshka-evernote-json-base64" !in NotePresentation.render(ever.notes.single().text, Color.MAGENTA) { _, _ -> }.toString())
+        check(MarkdownImport.parse(zip(mapOf("Evernote.enex" to enex.toByteArray())).inputStream()).notes == ever.notes)
+        check(runCatching { EvernoteImport.parse("<!DOCTYPE en-export [<!ENTITY x SYSTEM 'file:///etc/passwd'>]><en-export><note><title>&x;</title></note></en-export>".byteInputStream(), "bad.enex") }.isFailure)
+        val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
+            .setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, source)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        waitForIdleSync()
+        runCatching {
+            Thread.sleep(400)
+            val screenshot = uiAutomation.takeScreenshot()
+            targetContext.openFileOutput("note-reading-screenshot.png", 0).use { screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            screenshot.recycle()
+        }
+        runOnMainSync {
+            val root = activity.window.decorView
+            val reader = requireNotNull(find(root) { it.tag == "noteReader" }) as android.widget.TextView
+            check(reader.isShown && !requireNotNull(findEditor(root)).isShown)
+            check(!reader.text.toString().startsWith("# ") && "жирный" in reader.text)
+            val rich = RichMarkdown(activity, Design(activity)) { _, _ -> }
+            val preview = android.widget.TextView(activity)
+            rich.setText(preview, keepNote.text, emptyMap())
+            check("moroshka-keep-json-base64" !in preview.text.toString())
+            rich.setText(preview, "# Заголовок\n\n*курсив* и **жирный**\n\n| A | B |\n|---|---|\n| 1 | 2 |", emptyMap())
+            check(!preview.text.toString().contains("**жирный**") && !preview.text.toString().startsWith("# "))
+            val text = reader.text as android.text.Spanned
+            check(text.getSpans(0, text.length, android.text.style.ClickableSpan::class.java).size >= 3)
+            check((find(root) { it is Button && it.text.toString() == "Готово" } as Button).performClick())
+            check(find(activity.window.decorView) { it is Button && it.text.toString() == "Вернуть в работу" } != null)
+            check(requireNotNull(find(activity.window.decorView) { it.contentDescription == "Редактировать Markdown" }).performClick())
+            check(requireNotNull(findEditor(activity.window.decorView)).isShown)
+            activity.onBackPressed()
+            check(requireNotNull(find(activity.window.decorView) { it.tag == "noteReader" }).isShown)
+            activity.finish()
+        }
+        val vault = Vault(targetContext)
+        val note = vault.all().single { it.title == MarkdownMetadata.title(source) }
+        check(NoteState.completed(note.text) && NoteState.display(note.text) == source)
+        vault.remove(listOf(note.id))
+        return "Note-reading-and-completion-ok"
+    }
+
+    private fun calendarFixture(): String {
+        val resolver = targetContext.contentResolver
+        val account = "moroshka-ci-" + java.util.UUID.randomUUID() + "@example.invalid"
+        val uri = android.provider.CalendarContract.Calendars.CONTENT_URI.buildUpon()
+            .appendQueryParameter(android.provider.CalendarContract.CALLER_IS_SYNCADAPTER, "true")
+            .appendQueryParameter(android.provider.CalendarContract.Calendars.ACCOUNT_NAME, account)
+            .appendQueryParameter(android.provider.CalendarContract.Calendars.ACCOUNT_TYPE, "LOCAL").build()
+        val values = android.content.ContentValues().apply {
+            put(android.provider.CalendarContract.Calendars.ACCOUNT_NAME, account)
+            put(android.provider.CalendarContract.Calendars.ACCOUNT_TYPE, "LOCAL")
+            put(android.provider.CalendarContract.Calendars.NAME, "Moroshka CI")
+            put(android.provider.CalendarContract.Calendars.CALENDAR_DISPLAY_NAME, "Moroshka CI")
+            put(android.provider.CalendarContract.Calendars.CALENDAR_COLOR, Color.MAGENTA)
+            put(android.provider.CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL, android.provider.CalendarContract.Calendars.CAL_ACCESS_OWNER)
+            put(android.provider.CalendarContract.Calendars.OWNER_ACCOUNT, account)
+            put(android.provider.CalendarContract.Calendars.SYNC_EVENTS, 1)
+            put(android.provider.CalendarContract.Calendars.VISIBLE, 1)
+            put(android.provider.CalendarContract.Calendars.CALENDAR_TIME_ZONE, java.util.TimeZone.getDefault().id)
+        }
+        val calendar = requireNotNull(resolver.insert(uri, values))
+        val calendarId = android.content.ContentUris.parseId(calendar)
+        val preferences = targetContext.getSharedPreferences("calendar_selection", 0)
+        preferences.edit().putLong("calendar", calendarId).commit()
+        val title = "Calendar fixture " + java.util.UUID.randomUUID()
+        val note = Note(java.util.UUID.randomUUID().toString(), "# $title\n\n2026-03-08 12:00–13:30")
+        val metadata = "<!-- moroshka-keep-json-base64: c2VjcmV0 -->"
+        val cleanNote = Note(note.id, metadata + "\n\n" + note.text + "\n\n```\n" + metadata + "\n```")
+        val fallback = CalendarBridge.handoffIntent(cleanNote, title, note.text, "Тестовое место")
+        val expected = CalendarBridge.explicitTimes(note.text).single()
+        check(fallback.getLongExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, -1) == expected)
+        check(fallback.getLongExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, -1) == expected + 5400000L)
+        check(fallback.getStringExtra(android.provider.CalendarContract.Events.EVENT_LOCATION) == "Тестовое место")
+        check(fallback.getStringExtra(android.provider.CalendarContract.Events.DESCRIPTION)!!.count { it == '<' } == 1)
+        val ambiguous = CalendarBridge.handoffIntent(note, title, "2026-03-08 12:00 и 2026-03-09 15:30", null)
+        check(!ambiguous.hasExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME))
+        val ambiguousRange = CalendarBridge.handoffIntent(note, title, "2026-03-08 23:00–01:00", null)
+        check(!ambiguousRange.hasExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME))
+        val contradictory = CalendarBridge.handoffIntent(note, title, "2026-03-08 12:00–13:30 на 2 часа", null)
+        check(!contradictory.hasExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME))
+        val activity = startActivitySync(Intent(targetContext, MainActivity::class.java)
+            .setAction(Intent.ACTION_MAIN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        waitForIdleSync()
+        try {
+            val bridge = CalendarBridge(activity)
+            runOnMainSync { bridge.add(note) }
+            val deadline = android.os.SystemClock.elapsedRealtime() + 15000
+            var found = false
+            while (android.os.SystemClock.elapsedRealtime() < deadline && !found) {
+                resolver.query(android.provider.CalendarContract.Events.CONTENT_URI,
+                    arrayOf(android.provider.CalendarContract.Events.DTSTART, android.provider.CalendarContract.Events.DTEND),
+                    "${android.provider.CalendarContract.Events.CALENDAR_ID}=? AND ${android.provider.CalendarContract.Events.TITLE}=?",
+                    arrayOf(calendarId.toString(), title), null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        check(cursor.getLong(0) == CalendarBridge.explicitTimes(note.text).single())
+                        check(cursor.getLong(1) - cursor.getLong(0) == 5400000L)
+                        check(!cursor.moveToNext()); found = true
+                    }
+                }
+                if (!found) Thread.sleep(100)
+            }
+            check(found) { "Событие не появилось в календаре" }
+            // Editing an existing event in its calendar must not make a retry duplicate it.
+            val eventId = requireNotNull(resolver.query(android.provider.CalendarContract.Events.CONTENT_URI,
+                arrayOf(android.provider.CalendarContract.Events._ID),
+                "${android.provider.CalendarContract.Events.CALENDAR_ID}=? AND ${android.provider.CalendarContract.Events.TITLE}=?",
+                arrayOf(calendarId.toString(), title), null)).use { cursor -> check(cursor.moveToFirst()); cursor.getLong(0) }
+            val eventUri = android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, eventId)
+            check(resolver.update(eventUri, android.content.ContentValues().apply { put(android.provider.CalendarContract.Events.TITLE, title + " · изменено") }, null, null) == 1)
+            // Wait for the first insert callback, then repeat the exact request.
+            waitForIdleSync()
+            val duplicateDeadline = android.os.SystemClock.elapsedRealtime() + 15000
+            var dialogSeen = false
+            while (android.os.SystemClock.elapsedRealtime() < duplicateDeadline && !dialogSeen) {
+                runOnMainSync { bridge.add(note) }
+                Thread.sleep(250)
+                val root = uiAutomation.rootInActiveWindow
+                dialogSeen = root?.findAccessibilityNodeInfosByText("Событие уже создано")?.isNotEmpty() == true
+                root?.recycle()
+                if (!dialogSeen) Thread.sleep(100)
+            }
+            check(dialogSeen) { "Повторное добавление не показало существующее событие" }
+            resolver.query(android.provider.CalendarContract.Events.CONTENT_URI,
+                arrayOf(android.provider.CalendarContract.Events._ID),
+                "${android.provider.CalendarContract.Events.CALENDAR_ID}=?",
+                arrayOf(calendarId.toString()), null)?.use { check(it.count == 1) }
+        } finally {
+            runOnMainSync { activity.finish() }
+            resolver.delete(uri, "${android.provider.CalendarContract.Calendars._ID}=?", arrayOf(calendarId.toString()))
+            preferences.edit().remove("calendar").commit()
+        }
+        return "Calendar-provider-insertion-ok"
+    }
+
     override fun onStart() {
         val result = runCatching {
             if (args.containsKey("installFixture")) return@runCatching installFixture()
             if (args.containsKey("designFixture")) return@runCatching designFixture()
+            if (args.containsKey("noteReadingFixture")) return@runCatching noteReadingFixture()
+            if (args.containsKey("calendarFixture")) return@runCatching calendarFixture()
             if (args.containsKey("backupFixture")) return@runCatching backupFixture()
             if (args.containsKey("historyFixture")) return@runCatching historyFixture()
             if (args.containsKey("syncGateFixture")) return@runCatching syncGateFixture()

@@ -5,12 +5,21 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {createHash,randomUUID} from 'node:crypto'
 import {application} from '../server/app.mjs'
-import {appendImage,stripImages,composeImages,imageRefs,feedContent,validateJpeg} from '../web/media-format.mjs'
+import {appendImage,stripImages,composeImages,imageRefs,feedContent,validateJpeg,isCompleted,setCompleted} from '../web/media-format.mjs'
 import {encodeArchive,decodeArchiveBundle} from '../web/backup.mjs'
 
 const jpeg='/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAYADADASIAAhEBAxEB/8QAGAABAAMBAAAAAAAAAAAAAAAAAAQFBgf/xAAxEAAAAgcDCwQDAAAAAAAAAAAAAQIDBAUGBxIRFCETFhcYIlZnlaTT4iQmMVEzNUH/xAAUAQEAAAAAAAAAAAAAAAAAAAAA/8QAFBEBAAAAAAAAAAAAAAAAAAAAAP/aAAwDAQACEQMRAD8A7VFM4oEhV+tTmfz9ujyZqcqpua9ZTUiSaO0igZHspEeB/wBFTrByw3m6Bq7YtopmXm+/Wp2ZlRu88hT6t2urLM6ypEkthOsrbLbDwwMjIVOmThxMnkfmAawcsN5ugau2GsHLDeboGrthpk4cTJ5H5hpk4cTJ5H5gGsHLDeboGrtjQQVNKDo3eq12ww+L82qlJtCau6rlViskkUTO1NAi+UkcLbcRLgWMs7b97ciRyXWj90w3bLVVfj2jqspx+qi+xqgAAAAAAAAAAH//2Q=='
 const bytes=Buffer.from(jpeg,'base64')
 const id=createHash('sha256').update(bytes).digest('hex')
+test('whole-note completion survives photo attachments and preserves source',()=>{
+  for(const text of ['# Title\n\nActual content #tag',appendImage('# Title\n\nActual content #tag',id)]){
+    const marked=setCompleted(text,true)
+    assert.equal(isCompleted(marked),true)
+    assert.equal(setCompleted(marked,false),text)
+    assert.equal(feedContent(marked).body,'Actual content #tag')
+    assert.equal(isCompleted(composeImages(stripImages(marked),imageRefs(marked))),true)
+  }
+})
 test('photo references stay separate from source and archive includes verified JPEG',async()=>{
   assert.deepEqual(validateJpeg(bytes),{width:48,height:24})
   const source='# Title\n\nActual content #tag'

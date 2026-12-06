@@ -3,10 +3,10 @@
 :root{color-scheme:light;font:16px/1.5 Manrope,system-ui,sans-serif;--bg:#FCF5F2;--surface:#FFFFFF;--ink:#48374E;--muted:#69536D;--border:#DBC9DA;--accent:#79518C;--tint:#F8E8F1;--nav-active:#FBE2D6;--nav-ink:#8C3627;--gradient:linear-gradient(115deg,#B84F3B,#794298);--composer:linear-gradient(135deg,#FFF6E9,#FAE4FA 65%,#E9E8FF);--shadow:0 10px 32px #48374E13;--hero:url("/assets/hero-day.webp");color:var(--ink);background:var(--bg)}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#211B29;--surface:#302638;--ink:#FFF4F5;--muted:#D3BED3;--border:#6C5875;--accent:#D8B8F5;--tint:#46334E;--nav-active:#64414B;--nav-ink:#FFE4DB;--composer:linear-gradient(135deg,#4E3546,#42304D);--shadow:0 10px 32px #0003;--hero:url("/assets/hero-night.webp")}}
 body{margin:0}
-button,input,textarea{font:inherit;color:inherit}
+button,input,textarea,select{font:inherit;color:inherit}
 button{cursor:pointer;min-height:48px;min-width:48px;border:1px solid var(--border);background:var(--surface);border-radius:16px;padding:10px 14px;font-weight:600;transition:background .18s,box-shadow .18s}
 button:hover{background:var(--tint)}
-button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 button:disabled{opacity:.5;cursor:default}
 .primary{background:var(--gradient);color:#fff;border-color:transparent;box-shadow:0 6px 20px #B84F3B30}
 .primary:hover{background:var(--gradient);box-shadow:0 8px 22px #79429850}
@@ -72,7 +72,7 @@ h1{font-size:clamp(24px,3vw,36px);margin:24px 0 12px}
 dialog{width:min(440px,94vw);border:1px solid var(--border);border-radius:24px;padding:24px;background:var(--surface);color:var(--ink);box-shadow:var(--shadow)}
 dialog::backdrop{background:#211B2988}
 dialog h2{margin:0;font-size:24px}
-dialog input{width:100%;padding:12px;margin:6px 0 20px;border:1px solid var(--border);border-radius:12px;background:var(--bg)}
+dialog input,dialog select{width:100%;padding:12px;margin:6px 0 20px;border:1px solid var(--border);border-radius:12px;background:var(--bg)}
 #msgText{white-space:pre-wrap;overflow-wrap:anywhere}
 .row{justify-content:end}
 .pair-code{font:32px/1.3 ui-monospace,monospace;letter-spacing:.13em;color:var(--ink);background:var(--tint);padding:14px;text-align:center;border-radius:16px}
@@ -103,6 +103,12 @@ details{margin:18px 0}summary{cursor:pointer;min-height:48px;padding:12px 0}deta
 @media(max-width:680px){.auto-sync-control{flex-basis:100%}}
 
 #knowledge-dialog{width:min(600px,94vw);max-height:90dvh;overflow:auto}
+#calendar-dialog,#caldav-settings{max-height:90dvh;overflow:auto;padding:18px}
+#calendar-dialog h2,#caldav-settings h2{font-size:21px}
+#calendar-dialog p,#caldav-settings p{margin:8px 0}
+#calendar-dialog input,#calendar-dialog select,#caldav-settings input{min-height:48px;margin:4px 0 10px;padding:10px}
+#calendar-dialog #calendar-friendly-time,#calendar-dialog #calendar-friendly-end{margin:-6px 0 8px;font-size:13px;color:var(--muted)}
+#calendar-friendly-time:empty,#calendar-friendly-end:empty{display:none}
 #knowledge-status{color:var(--muted);font-size:13px;white-space:pre-wrap}
 #knowledge-body,.knowledge-results{display:grid;gap:8px}
 #knowledge-body button{text-align:left;overflow-wrap:anywhere}
@@ -117,7 +123,7 @@ button{border-radius:10px;transition:none}
 .primary,.primary:hover{background:var(--gradient);box-shadow:none}
 .shell{height:100dvh;min-height:0;overflow:hidden}
 aside{gap:8px;padding:16px;overflow:auto}
-.brand img{display:none}
+.brand img{display:block;width:28px;height:28px}
 .brand{font-size:20px;letter-spacing:0}
 .brand small{display:none}
 main{display:flex;flex-direction:column;min-height:0;overflow:hidden;padding:0}
@@ -134,6 +140,7 @@ h1{font-size:24px;margin:12px 0 8px}
 .note{display:flex;gap:10px;align-items:start;border-radius:10px;padding:12px;box-shadow:none;font-weight:400}
 .note-body{flex:1;min-width:0}
 .note-excerpt{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;font-size:16px;font-weight:600;line-height:1.55;overflow-wrap:anywhere;white-space:normal}
+.note-completed .note-excerpt{text-decoration:line-through;color:var(--muted)}
 .note-heading{display:block;font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
 .note-context{display:block;font-size:12px;color:var(--muted);line-height:1.4;margin-top:6px;overflow-wrap:anywhere}
 .note-photo{width:76px;height:76px;object-fit:cover;border-radius:7px;flex:none;background:var(--tint)}

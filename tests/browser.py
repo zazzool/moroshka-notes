@@ -27,6 +27,9 @@ def backup_check(origin, browser):
     page = first.new_page()
     page.goto(origin)
     page.get_by_role("button", name="Создать заметку").click()
+    initial = page.get_by_label("Markdown").input_value()
+    assert initial.startswith("# ") and "Новая заметка" not in initial and initial.endswith("\n\n")
+    assert page.get_by_label("Markdown").evaluate("e => e.selectionStart === e.value.length && e.selectionEnd === e.value.length")
     original = "# Архив\n\n[[Лес]]\n- [ ] Задача"
     page.get_by_label("Markdown").fill(original)
     page.get_by_role("button", name="Закрыть редактор").click()
@@ -65,6 +68,237 @@ def backup_check(origin, browser):
     expect(page.locator("#items .note")).to_have_count(2)
     assert page.locator("#items").inner_text().find("Новая правка") >= 0
     first.close()
+
+
+def attachment_export_check(origin, browser):
+    import base64
+    context = browser.new_context(accept_downloads=True)
+    page = context.new_page()
+    page.goto(origin)
+    asset_id = page.evaluate("""async () => {
+      const {saveAttachment} = await import('/attachment-store.mjs');
+      return saveAttachment(new TextEncoder().encode('synthetic file'));
+    }""")
+    page.get_by_role("button", name="Создать заметку").click()
+    page.get_by_label("Markdown").fill("# Вложение\n\n[Вложение: файл.pdf](moroshka-asset:" + asset_id + ")")
+    expect(page.locator("#export")).to_have_text("Экспорт с вложениями")
+    with page.expect_download() as downloaded:
+        page.locator("#export").click()
+    archive = json.loads(downloaded.value.path().read_bytes())
+    assert archive["version"] == 3 and len(archive["notes"]) == 1
+    assert archive["attachments"][0]["id"] == asset_id
+    assert base64.b64decode(archive["attachments"][0]["data"]) == b"synthetic file"
+    context.close()
+
+
+def caldav_queue_check(origin, browser):
+    context = browser.new_context()
+    page = context.new_page()
+    page.goto(origin)
+    connect(page)
+    state = {"configured": False, "revision": "none", "collection": None, "username": None}
+    received = []
+    reject = {"stale": False}
+    def config(route):
+        if route.request.method == "PUT":
+            body = route.request.post_data_json
+            assert body["password"] == "fixture-app-password"
+            state.update(configured=True, revision="test-revision", collection=body["collection"], username=body["username"])
+        route.fulfill(status=200, json=state)
+    def events(route):
+        received.append(route.request.post_data_json)
+        if reject["stale"]:
+            route.fulfill(status=409, json={"error": "Настройки календаря изменились"})
+        else:
+            route.fulfill(status=200, json={"confirmed": True, "existing": False})
+    page.route("**/api/calendar/config", config)
+    page.route("**/api/calendar/events", events)
+    page.locator("#caldav-settings-open").click()
+    expect(page.locator("#caldav-settings-save")).to_be_enabled()
+    page.locator("#caldav-url").fill("https://calendar.example.test/dav/personal/")
+    page.locator("#caldav-user").fill("owner")
+    page.locator("#caldav-password").fill("fixture-app-password")
+    page.locator("#caldav-settings-save").click()
+    expect(page.locator("#caldav-settings-status")).to_contain_text("подключён")
+    assert page.locator("#caldav-password").input_value() == ""
+    assert "fixture-app-password" not in page.evaluate("JSON.stringify(localStorage)")
+    page.locator("#caldav-settings-cancel").click()
+    page.get_by_role("button", name="Создать заметку").click()
+    page.get_by_label("Markdown").fill("# Встреча\n\nВстреча 2026-03-08 12:00–13:30")
+    page.evaluate("navigator.serviceWorker.ready")
+    context.set_offline(True)
+    page.locator("#calendar-add").click()
+    page.locator("#calendar-provider").select_option("caldav")
+    page.locator("#calendar-confirm").click()
+    expect(page.locator("#calendar-queue-indicator")).to_contain_text("1 в очереди")
+    assert received == []
+    page.reload()
+    expect(page.locator("#calendar-queue-indicator")).to_contain_text("1 в очереди")
+    context.set_offline(False)
+    expect(page.locator("#calendar-queue-indicator")).to_be_hidden(timeout=15000)
+    assert len(received) == 1 and received[0]["configRevision"] == "test-revision"
+    assert received[0]["title"] == "Встреча" and "fixture-app-password" not in json.dumps(received)
+    reject["stale"] = True
+    page.locator("#items .note").filter(has_text="Встреча").first.click()
+    page.get_by_label("Markdown").fill("# Вторая встреча\n\n2026-03-09 12:00–13:00")
+    page.locator("#calendar-add").click()
+    expect(page.locator("#calendar-queue-indicator")).to_contain_text("требуют внимания", timeout=15000)
+    assert received[-1]["configRevision"] == "test-revision"
+    reject["stale"] = False
+    state["revision"] = "new-revision"
+    page.get_by_role("button", name="Закрыть редактор").click()
+    page.locator("#calendar-outbox").click()
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="Проверить и повторить").click()
+    expect(page.locator("#calendar-queue-indicator")).to_be_hidden(timeout=15000)
+    assert received[-1]["configRevision"] == "new-revision"
+    context.close()
+
+
+def calendar_and_plans_check(origin, browser):
+    context = browser.new_context(accept_downloads=True)
+    page = context.new_page()
+    page.goto(origin)
+    page.get_by_role("button", name="Создать заметку").click()
+    original = "# Встреча\n\nПозвонить врачу. Встреча 2026-03-08 12:00–13:30."
+    page.get_by_label("Markdown").fill(original)
+    page.locator("#calendar-add").click()
+    expect(page.locator("#calendar-dialog")).to_be_visible()
+    expect(page.get_by_label("Название события")).to_have_value("Встреча")
+    assert page.locator("#calendar-time").input_value().endswith("T12:00")
+    assert page.locator("#calendar-end").input_value().endswith("T13:30")
+    expect(page.locator("#calendar-friendly-time")).to_contain_text("8 марта 2026")
+    with page.expect_download() as downloaded:
+        page.locator("#calendar-confirm").click()
+    ics = downloaded.value.path().read_bytes().decode("utf-8")
+    assert "BEGIN:VCALENDAR\r\n" in ics and "SUMMARY:Встреча" in ics and "DTEND:" in ics
+    from datetime import datetime
+    start = datetime.strptime(next(line[8:] for line in ics.split("\r\n") if line.startswith("DTSTART:")), "%Y%m%dT%H%M%SZ")
+    end = datetime.strptime(next(line[6:] for line in ics.split("\r\n") if line.startswith("DTEND:")), "%Y%m%dT%H%M%SZ")
+    assert (end - start).total_seconds() == 5400
+    expect(page.locator("#calendar-dialog")).not_to_be_visible()
+    # The remembered destination makes the same action a single click.
+    with page.expect_download() as repeated:
+        page.locator("#calendar-add").click()
+    assert repeated.value.suggested_filename.endswith(".ics")
+    # Google opens a prefilled form, and only the user can save the event there.
+    context.route("https://calendar.google.com/**", lambda route: route.fulfill(status=200, content_type="text/html", body="<title>Calendar fixture</title>"))
+    page.locator("#calendar-choose").click()
+    page.locator("#calendar-time").fill("2026-03-08T13:00")
+    assert page.locator("#calendar-end").input_value().endswith("T14:30")
+    page.locator("#calendar-time").fill("2026-03-08T12:00")
+    assert page.locator("#calendar-end").input_value().endswith("T13:30")
+    page.locator("#calendar-end").fill("2026-03-08T14:15")
+    page.get_by_label("Календарь", exact=True).select_option("google")
+    with page.expect_popup() as popup_info:
+        page.locator("#calendar-confirm").click()
+    popup = popup_info.value
+    popup.wait_for_load_state()
+    from urllib.parse import urlparse, parse_qs
+    parsed = urlparse(popup.url)
+    query = parse_qs(parsed.query)
+    assert parsed.netloc == "calendar.google.com" and query["text"] == ["Встреча"]
+    google_start, google_end = [datetime.strptime(part, "%Y%m%dT%H%M%SZ") for part in query["dates"][0].split("/")]
+    assert (google_end - google_start).total_seconds() == 8100
+    assert "Позвонить врачу" in query["details"][0]
+    popup.close()
+    page.get_by_label("Markdown").fill("# 8 марта 2026 года, полдень · 12:34\n\nОписание")
+    page.locator("#calendar-add").click()
+    expect(page.locator("#calendar-dialog")).to_be_visible()
+    assert page.locator("#calendar-time").input_value() == ""
+    page.locator("#calendar-cancel").click()
+    page.get_by_label("Markdown").fill("# Ночная встреча\n\n2026-03-08 23:00–01:00")
+    page.locator("#calendar-add").click()
+    expect(page.locator("#calendar-dialog")).to_be_visible()
+    assert page.locator("#calendar-end").input_value() == ""
+    page.locator("#calendar-cancel").click()
+    page.get_by_label("Markdown").fill("# Встреча\n\n2026-03-08 12:00–13:30 на 2 часа")
+    page.locator("#calendar-add").click()
+    expect(page.locator("#calendar-dialog")).to_be_visible()
+    expect(page.locator("#calendar-hint")).to_contain_text("Уточните")
+    page.locator("#calendar-cancel").click()
+    page.get_by_label("Markdown").fill("# Встреча\n\n8 марта 2026 года, полдень до 14:00")
+    page.locator("#calendar-add").click()
+    expect(page.locator("#calendar-dialog")).to_be_visible()
+    assert page.locator("#calendar-time").input_value().endswith("T12:00")
+    assert page.locator("#calendar-end").input_value() == ""
+    page.locator("#calendar-cancel").click()
+    page.get_by_label("Markdown").fill(original)
+    connect(page)
+    page.locator("#sync").click()
+    expect(page.locator("#status")).to_have_text("Синхронизировано")
+    def respond(route):
+        data = route.request.post_data_json
+        assert data["consent"] is True
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({
+            "id":data["id"],"revision":data["revision"],"truncated":False,
+            "items":[{"kind":"task","title":"Позвонить врачу","quote":"Позвонить врачу"}]
+        }, ensure_ascii=False))
+    page.route("**/api/ai/plans", respond)
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#ai-plans").click()
+    expect(page.locator("#knowledge-dialog")).to_be_visible()
+    expect(page.locator("#knowledge-body")).to_contain_text("Позвонить врачу")
+    page.get_by_role("button", name="Добавить в заметку").click()
+    assert "- [ ] Позвонить врачу" in page.get_by_label("Markdown").input_value()
+    expect(page.locator("#saved")).to_have_text("Сохранено на устройстве")
+    # A model quote may omit a duration elsewhere in the source; never assume one hour.
+    page.get_by_label("Markdown").fill("# Встреча\n\n2026-03-08 12:00 на 2 часа")
+    page.locator("#sync").click()
+    expect(page.locator("#status")).to_have_text("Синхронизировано")
+    page.unroute("**/api/ai/plans")
+    def respond_event(route):
+        data = route.request.post_data_json
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({
+            "id":data["id"],"revision":data["revision"],"truncated":False,
+            "items":[{"kind":"event","title":"Встреча","quote":"2026-03-08 12:00"}]
+        }, ensure_ascii=False))
+    page.route("**/api/ai/plans", respond_event)
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.locator("#ai-plans").click()
+    page.locator("#knowledge-body").get_by_role("button", name="В календарь").click()
+    expect(page.locator("#calendar-dialog")).to_be_visible()
+    expect(page.locator("#calendar-hint")).to_contain_text("Уточните")
+    assert page.locator("#calendar-end").input_value() == ""
+    page.locator("#calendar-cancel").click()
+    context.close()
+    dark = browser.new_context(viewport={"width":360,"height":780}, color_scheme="dark")
+    mobile = dark.new_page()
+    mobile.goto(origin)
+    expect(mobile.locator(".brand img")).to_have_attribute("alt", "")
+    expect(mobile.locator(".brand img")).to_be_visible()
+    mobile.wait_for_function("document.querySelector('.brand img')?.naturalWidth > 0")
+    mobile.get_by_role("button", name="Создать заметку").click()
+    mobile.get_by_label("Markdown").fill("# Встреча\n\n2026-03-08 12:00")
+    mobile.locator("#calendar-add").click()
+    expect(mobile.locator("#calendar-dialog")).to_be_visible()
+    assert mobile.locator("#calendar-confirm").bounding_box()["y"] + mobile.locator("#calendar-confirm").bounding_box()["height"] <= 780
+    mobile.get_by_label("Календарь", exact=True).focus()
+    assert mobile.get_by_label("Календарь", exact=True).evaluate("e => getComputedStyle(e).outlineStyle !== 'none'")
+    Path("ux-artifacts").mkdir(exist_ok=True)
+    mobile.screenshot(path="ux-artifacts/mobile-dark-calendar.png")
+    dark.close()
+    # The fall-back hour occurs twice; an explicit offset must survive the first-time setup.
+    eastern = browser.new_context(accept_downloads=True, timezone_id="America/New_York")
+    zone = eastern.new_page()
+    zone.goto(origin)
+    zone.get_by_role("button", name="Создать заметку").click()
+    zone.get_by_label("Markdown").fill("# Встреча\n\n2026-11-01T01:30-04:00")
+    zone.locator("#calendar-add").click()
+    expect(zone.locator("#calendar-dialog")).to_be_visible()
+    assert zone.locator("#calendar-time").input_value() == "2026-11-01T01:30"
+    assert zone.locator("#calendar-end").input_value() == "2026-11-01T01:30"
+    expect(zone.locator("#calendar-friendly-time")).to_contain_text("GMT-4")
+    expect(zone.locator("#calendar-friendly-end")).to_contain_text("GMT-5")
+    with zone.expect_download() as offset_file:
+        zone.locator("#calendar-confirm").click()
+    offset_ics = offset_file.value.path().read_bytes().decode("utf-8")
+    assert "DTSTART:20261101T053000Z" in offset_ics and "DTEND:20261101T063000Z" in offset_ics
+    zone.get_by_label("Markdown").fill("# Встреча\n\n2026-11-01 01:30")
+    zone.locator("#calendar-add").click()
+    expect(zone.locator("#calendar-dialog")).to_be_visible()
+    assert zone.locator("#calendar-time").input_value() == ""
+    eastern.close()
 
 
 def history_check(origin, browser):
@@ -516,6 +750,9 @@ def check(origin, directory):
         assert preview.evaluate("document.fonts.load('16px Manrope').then(fs => fs.length > 0 && fs.every(f => f.status === 'loaded'))")
         design.close()
         backup_check(origin, browser)
+        attachment_export_check(origin, browser)
+        calendar_and_plans_check(origin, browser)
+        caldav_queue_check(origin, browser)
         first, second = browser.new_context(), browser.new_context(viewport={"width": 390, "height": 840})
         a, b = first.new_page(), second.new_page()
         a.goto(origin)

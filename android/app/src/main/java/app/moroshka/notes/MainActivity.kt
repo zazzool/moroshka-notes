@@ -27,6 +27,7 @@ import java.util.concurrent.Executors
 class MainActivity : Activity() {
     private lateinit var vault: Vault
     private val captureLocation by lazy { CaptureLocation(this) }
+    private val calendarBridge by lazy { CalendarBridge(this) }
     private lateinit var wallpaper: FrameLayout
     private lateinit var root: LinearLayout
     private val settings by lazy { getSharedPreferences("connection", MODE_PRIVATE) }
@@ -36,6 +37,7 @@ class MainActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private var current: String? = null
     private var editor: EditText? = null
+    private var sourceMode = false
     private var dirty = false
     private var syncing = false
     private var visible = false
@@ -51,6 +53,10 @@ class MainActivity : Activity() {
     private var editorImages = emptyList<String>()
     private var feedLimit = 40
     private val photoWorker = Executors.newFixedThreadPool(2)
+    private val addressWorker = Executors.newSingleThreadExecutor()
+    private val addresses = mutableMapOf<String, String>()
+    private val requestedAddresses = mutableSetOf<String>()
+    private var addressViewRefresh: (() -> Unit)? = null
     private var page = "home"
     private var search = ""
     private var tasks = false
@@ -83,7 +89,7 @@ class MainActivity : Activity() {
         exportId = state?.getString("export")
         photoTarget = state?.getString("photoTarget")
         val restore = state?.getString("note")
-        if (restore != null) edit(vault.read(restore)) else library()
+        if (restore != null) edit(vault.read(restore), state?.getBoolean("sourceMode") == true) else library()
         if (state == null) receive(intent)
     }
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); SyncAccess.enter(syncOwner); receive(intent) }
@@ -121,7 +127,7 @@ class MainActivity : Activity() {
         }
     }
     override fun onSaveInstanceState(out: Bundle) {
-        super.onSaveInstanceState(out); out.putString("note", current); out.putString("export", exportId); out.putString("page", page); out.putString("photoTarget",photoTarget)
+        super.onSaveInstanceState(out); out.putString("note", current); out.putString("export", exportId); out.putString("page", page); out.putString("photoTarget",photoTarget); out.putBoolean("sourceMode", sourceMode)
     }
     override fun onDestroy() {
         captureLocation.close()
@@ -134,12 +140,14 @@ class MainActivity : Activity() {
         }
         worker.shutdown()
         photoWorker.shutdownNow()
+        addressWorker.shutdownNow()
+        addressViewRefresh = null
         super.onDestroy()
     }
     @Deprecated("Activity back navigation")
     override fun onBackPressed() {
         if (syncing) return
-        if (current != null) safely { flush(); library() }
+        if (current != null) safely { flush(); if (sourceMode) edit(vault.read(requireNotNull(current))) else library() }
         else if (page != "home") { page = "home"; library() }
         else super.onBackPressed()
     }
@@ -239,12 +247,18 @@ class MainActivity : Activity() {
     private fun library() {
         current = null
         editor = null
+        sourceMode = false
+        addressViewRefresh = null
         editorImages = emptyList()
         root.removeAllViews()
         wallpaper.visibility = if (page == "home") View.VISIBLE else View.GONE
         root.setBackgroundColor(if (page == "home") Color.TRANSPARENT else design.background)
         val header = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }
         val largeText = resources.configuration.fontScale >= 1.3f
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.cloudberry)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(8) })
         header.addView(label("Морошка", if (largeText) 18f else 24f).apply {
             setPadding(0, 0, 0, 0)
             maxLines = 1
@@ -327,6 +341,17 @@ class MainActivity : Activity() {
 
     private fun homeContent(content: LinearLayout) {
         val recent=vault.recent()
+        if (recent.isNotEmpty() && !DocumentBackup(this).ready) {
+            val card = column().apply {
+                background = design.panel(design.surface, 12, true)
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                tag = "backupProtection"
+            }
+            card.addView(label("Сохраните копию заметок", 16f))
+            card.addView(label("Подключите папку, чтобы копии оставались после удаления приложения.", 14f).apply { setTextColor(design.muted) })
+            card.addView(button("Выбрать папку") { chooseBackupFolder() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(4) })
+            content.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        }
         if(recent.isEmpty()){
             content.addView(label("Здесь появятся ваши заметки. Запишите мысль или сделайте фото ниже.",16f).apply{
                 setTextColor(design.text)
@@ -529,7 +554,7 @@ class MainActivity : Activity() {
                 true
             }
             val images=PhotoStore.refs(note.text)
-            val body=PhotoStore.preview(note.text)
+            val body=PhotoStore.preview(NoteState.display(note.text))
             val time=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT)
                 .format(java.util.Date(vault.modifiedAt(note.id)))
             val tags=MarkdownMetadata.tags(note.text)
@@ -540,6 +565,7 @@ class MainActivity : Activity() {
             val line=row().apply{gravity=android.view.Gravity.TOP}
             val words=column()
             words.addView(label(body,16f).apply{
+                if (NoteState.completed(note.text)) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
                 maxLines=4;ellipsize=android.text.TextUtils.TruncateAt.END
             })
             if(note.title!="Без названия" && note.title!=body && !body.startsWith(note.title+" ")){
@@ -555,7 +581,7 @@ class MainActivity : Activity() {
                 line.addView(image,LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(10)})
             }
             addView(line)
-            contentDescription=listOf(body,note.title,context).distinct().joinToString(". ")
+            contentDescription=listOf(if (NoteState.completed(note.text)) "Выполнено" else "", body,note.title,context).filter { it.isNotBlank() }.distinct().joinToString(". ")
         }
         container.addView(entry, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
     }
@@ -594,11 +620,14 @@ class MainActivity : Activity() {
             }
         }
     }
+    private fun chooseBackupFolder() {
+        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 4)
+    }
     private fun menu() {
-        AlertDialog.Builder(this).setItems(arrayOf("Импорт .md", "Папка для сохранения", "Удалить заметки", "Подключить другое устройство", "Развернуть свой сервер", "Настроить сервер", "Сохранить архив библиотеки", "Восстановить из архива", "Корзина на устройстве", "Синхронизация", "Фон главного экрана", "Обработка заметок и OpenRouter")) { _, index ->
+        AlertDialog.Builder(this).setItems(arrayOf("Импорт .md", "Папка для сохранения", "Удалить заметки", "Подключить другое устройство", "Развернуть свой сервер", "Настроить сервер", "Сохранить архив библиотеки", "Восстановить из архива", "Корзина на устройстве", "Синхронизация", "Фон главного экрана", "Обработка заметок и OpenRouter", "Импорт ZIP / Evernote ENEX")) { _, index ->
             if (index == 0) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), 1)
-            else if (index == 1) startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 4)
+            else if (index == 1) chooseBackupFolder()
             else if (index == 2) deleteNotes()
             else if (index == 3) pairDevice()
             else if (index == 4) installServer()
@@ -628,7 +657,8 @@ class MainActivity : Activity() {
                     scenery.setImageResource(wallpaperResource())
                     dialog.dismiss()
                 }.show()
-            else safely { processingSettings() }
+            else if (index == 11) safely { processingSettings() }
+            else startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE), 11)
         }.show()
     }
 
@@ -690,6 +720,45 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun importMarkdownArchive(uri: android.net.Uri) {
+        if (syncing) return
+        val progress = AlertDialog.Builder(this).setMessage("Проверяем архив…").setCancelable(false).create()
+        progress.show(); syncing = true
+        worker.execute {
+            val parsed = runCatching {
+                val name = runCatching {
+                    contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    }
+                }.getOrNull()?.replace(Regex("[\\r\\n\\p{Cntrl}]+"), " ")?.take(200).orEmpty().ifBlank { "evernote.enex" }
+                requireNotNull(contentResolver.openInputStream(uri)).buffered().use { input ->
+                    input.mark(4)
+                    val first = input.read(); val second = input.read(); input.reset()
+                    if (first == 'P'.code && second == 'K'.code) MarkdownImport.parse(input) else EvernoteImport.parse(input, name)
+                }
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                syncing = false; progress.dismiss()
+                val shared = pendingShare
+                if (shared != null) { pendingShare = null; safely { flush(); edit(vault.create(shared)) } }
+                parsed.onFailure { notice(it.message ?: "Не удалось прочитать архив") }.onSuccess { bundle ->
+                    val warning = "Заметок: ${bundle.notes.size}. Пропущено других файлов: ${bundle.unsupported}. " +
+                        "Не преобразовано относительных ссылок: ${bundle.unresolved}. Пути сохранены в исходниках заметок. " +
+                        "Импортируемых фотографий JPEG: ${bundle.images.size}, других вложений: ${bundle.attachments.size}. Базы Notion и некоторые форматы пока не импортируются. Существующие заметки не перезаписываются."
+                    AlertDialog.Builder(this).setTitle("Импорт архива").setMessage(warning)
+                        .setNegativeButton("Отмена", null).setPositiveButton("Импортировать") { _, _ ->
+                            archiveWork("Импорт заметок…") {
+                                val result = vault.restoreArchive(BackupArchive.encode(bundle.notes, { bundle.images[it] }, { bundle.attachments[it] }))
+                                "Добавлено: ${result.added}. Уже есть: ${result.skipped}. Конфликтных копий: ${result.conflicts}."
+                            }
+                        }.show()
+                }
+                releaseBackground()
+            }
+        }
+    }
+
     private fun deleteNotes() {
         val notes = vault.all()
         if (notes.isEmpty()) return notice("Нет заметок для удаления.")
@@ -707,15 +776,20 @@ class MainActivity : Activity() {
     private fun edit(note: Note, selectTitle: Boolean = false) {
         wallpaper.visibility = View.GONE
         root.setBackgroundColor(design.background)
-        flush(); current = note.id; editorImages=PhotoStore.refs(note.text); root.removeAllViews()
+        flush(); current = note.id; sourceMode = selectTitle; editorImages=PhotoStore.refs(note.text); root.removeAllViews()
         val bar = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }; root.addView(bar)
-        bar.addView(button("Заметки") { flush(); library() }.apply { icon(R.drawable.icon_back) },
+        bar.addView(headerButton(R.drawable.icon_back, "Назад к заметкам") { flush(); library() }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        bar.addView(ImageView(this).apply { setImageResource(R.drawable.cloudberry); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
+            LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginStart = dp(8) })
+        bar.addView(label("Заметка", 18f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(8),0,0,0) },
             LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        bar.addView(button("Связи") { flush(); connections(vault.read(note.id)) }.apply { icon(R.drawable.icon_link) },
-            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+        bar.addView(headerButton(if (sourceMode) R.drawable.icon_check else R.drawable.icon_edit,
+            if (sourceMode) "Завершить редактирование" else "Редактировать Markdown") {
+            flush(); edit(vault.read(note.id), !sourceMode)
+        }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(4) })
         bar.addView(headerButton(R.drawable.icon_more, "Действия заметки") {
             flush()
-            AlertDialog.Builder(this).setItems(arrayOf("Изменить заголовок", "Теги", "Удалить связь", "Локальный граф", "Экспорт .md", "Поделиться текстом", "История на устройстве", "Предложения ИИ", "Предложения связей", "Экспорт заметки с вложениями", "Краткое содержание")) { _, index ->
+            AlertDialog.Builder(this).setItems(arrayOf("Изменить заголовок", "Теги", "Удалить связь", "Локальный граф", "Экспорт .md", "Поделиться текстом", "История на устройстве", "Предложения ИИ", "Предложения связей", "Экспорт заметки с вложениями", "Краткое содержание", "Связанные заметки", "Планы и задачи ИИ", "В календарь · выбрать другой")) { _, index ->
                 safely {
                     when (index) {
                         0 -> renameTitle()
@@ -723,12 +797,27 @@ class MainActivity : Activity() {
                         2 -> removeLink()
                         3 -> showLocalGraph(vault.read(note.id))
                         4 -> {
-                            exportId = note.id
-                            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/markdown")
-                                .putExtra(Intent.EXTRA_TITLE, vault.read(note.id).title.replace('/', '_') + ".md"), 2)
+                            val fresh = vault.read(note.id)
+                            fun markdownExport() {
+                                exportId = note.id
+                                startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/markdown")
+                                    .putExtra(Intent.EXTRA_TITLE, fresh.title.replace('/', '_') + ".md"), 2)
+                            }
+                            if (PhotoStore.refs(fresh.text).isNotEmpty() || AttachmentStore.refs(fresh.text).isNotEmpty()) {
+                                AlertDialog.Builder(this).setTitle("В заметке есть вложения")
+                                    .setMessage("В файл Markdown попадут только ссылки. Чтобы сохранить фотографии и другие файлы вместе с заметкой, выберите архив.")
+                                    .setNegativeButton("Отмена", null)
+                                    .setNeutralButton("Только .md") { _, _ -> safely { markdownExport() } }
+                                    .setPositiveButton("С вложениями") { _, _ -> safely {
+                                        exportId = note.id
+                                        startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json")
+                                            .addCategory(Intent.CATEGORY_OPENABLE)
+                                            .putExtra(Intent.EXTRA_TITLE, fresh.title.replace('/', '_').take(100) + ".moroshka.json"), 10)
+                                    } }.show()
+                            } else markdownExport()
                         }
                         5 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                            .putExtra(Intent.EXTRA_TEXT, editor?.text.toString()), "Поделиться заметкой"))
+                            .putExtra(Intent.EXTRA_TEXT, CalendarBridge.eventDescription(vault.read(note.id).text)), "Поделиться заметкой"))
                         6 -> showVersions(note.id)
                         7 -> showAiSuggestions()
                         8 -> showSemanticLinks()
@@ -739,6 +828,9 @@ class MainActivity : Activity() {
                                 .putExtra(Intent.EXTRA_TITLE, vault.read(note.id).title.replace('/', '_').take(100) + ".moroshka.json"), 10)
                         }
                         10 -> showSummary()
+                        11 -> connections(vault.read(note.id))
+                        12 -> suggestPlans()
+                        13 -> addToCalendar(vault.read(note.id), chooseCalendar = true)
                     }
                 }
             }.show()
@@ -754,15 +846,68 @@ class MainActivity : Activity() {
             contentDescription = "Текст Markdown"
         }
         editor = field
-        root.addView(field, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(16); bottomMargin = dp(8) })
+        val reader = TextView(this).apply {
+            setTextColor(design.text); textSize = 16f; typeface = design.regular
+            setPadding(dp(20), dp(20), dp(20), dp(20)); setLineSpacing(dp(5).toFloat(), 1f)
+            movementMethod = android.text.method.LinkMovementMethod.getInstance()
+            tag = "noteReader"
+        }
+        val richMarkdown = RichMarkdown(this, design) { kind, value -> safely {
+                flush()
+                when (kind) {
+                    "tag" -> { search = "#" + value; page = "search"; library() }
+                    "note" -> {
+                        val matches = vault.all().filter { it.title.equals(value, true) }
+                        when (matches.size) {
+                            0 -> notice("Связанная заметка «$value» пока не создана.")
+                            1 -> edit(matches.first())
+                            else -> AlertDialog.Builder(this).setTitle("Выберите заметку")
+                                .setItems(matches.map { it.title + " · " + it.id.take(8) }.toTypedArray()) { _, i -> edit(matches[i]) }.show()
+                        }
+                    }
+                    "geo" -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:$value?q=" + android.net.Uri.encode(value))))
+                    "asset" -> {
+                        val ref = AttachmentStore.refs(field.text.toString()).firstOrNull { it.id == value }
+                        if (ref == null || vault.attachments.read(value) == null) notice("Вложение пока не загружено. Синхронизируйте библиотеку.")
+                        else openAttachment(ref)
+                    }
+                    "url" -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(value)))
+                }
+            } }
+        fun updateReader() {
+            reader.paintFlags = if (NoteState.completed(field.text.toString()))
+                reader.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+            else reader.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv()
+            richMarkdown.setText(reader, field.text.toString(), addresses)
+        }
+        val readingScroll = ScrollView(this).apply {
+            background = design.panel(design.surface, 20, true)
+            addView(reader, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            visibility = if (sourceMode) View.GONE else View.VISIBLE
+        }
+        field.visibility = if (sourceMode) View.VISIBLE else View.GONE
+        val body = FrameLayout(this).apply {
+            addView(readingScroll, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(field, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
+        root.addView(body, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f).apply { topMargin = dp(16); bottomMargin = dp(8) })
+        updateReader()
+        addressViewRefresh = {
+            if (!isDestroyed && current == note.id && editor === field && reader.isAttachedToWindow) updateReader()
+        }
+        resolveAddresses(field.text.toString())
         if (selectTitle) { field.requestFocus(); field.setSelection(field.text.length) }
-        if(editorImages.isNotEmpty())root.addView(photoStrip(note),LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT))
+        val attachedImages = AttachmentStore.refs(note.text).filter {
+            it.name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in setOf("png", "webp", "gif", "bmp", "jpeg", "jpg")
+        }.take(12)
+        if(editorImages.isNotEmpty() || attachedImages.isNotEmpty())root.addView(photoStrip(note, attachedImages),LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT))
         val tools = row()
         val toolScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(tools)
         }
         root.addView(toolScroll)
+        toolScroll.visibility = if (sourceMode) View.VISIBLE else View.GONE
         tools.addView(button("Фото"){choosePhoto(note.id)})
         if(editorImages.isNotEmpty())tools.addView(button("Распознать текст"){
             val ids=editorImages.toList()
@@ -777,7 +922,97 @@ class MainActivity : Activity() {
             LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
         tools.addView(button("Место") { choosePlace() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
         tools.addView(button("Голос") { voiceInput() }.apply { icon(R.drawable.icon_mic) }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
-        changes(field) { dirty = true; handler.removeCallbacks(autoSave); handler.postDelayed(autoSave, 350) }
+        val actions = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL; visibility = if (sourceMode) View.GONE else View.VISIBLE }
+        actions.addView(button(if (NoteState.completed(note.text)) "Вернуть в работу" else "Готово") {
+            flush()
+            val fresh = vault.read(note.id)
+            try { vault.save(fresh.copy(text = NoteState.setCompleted(fresh.text, !NoteState.completed(fresh.text)))) }
+            finally { edit(vault.read(note.id)) }
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        actions.addView(button("В календарь") { addToCalendar(vault.read(note.id)) },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+        root.addView(actions)
+        changes(field) { dirty = true; if (!sourceMode) updateReader(); handler.removeCallbacks(autoSave); handler.postDelayed(autoSave, 350) }
+    }
+    private fun addToCalendar(note: Note, eventTitle: String? = null, dateSource: String = note.text, chooseCalendar: Boolean = false) {
+        val coordinate = CaptureLocation.coordinateLine.find(note.text)?.value?.removePrefix("Место записи: ")
+        val location = coordinate?.let { addresses[it.replace(" ", "")] ?: it }
+        calendarBridge.add(note, eventTitle, dateSource, location, chooseCalendar)
+    }
+    private fun resolveAddresses(text: String) {
+        if (!Geocoder.isPresent()) return
+        for (coordinate in NotePresentation.locations(text).take(4)) {
+            if (addresses.containsKey(coordinate) || !requestedAddresses.add(coordinate)) continue
+            val parts = coordinate.split(',')
+            val lat = parts[0].toDoubleOrNull() ?: continue
+            val lon = parts[1].toDoubleOrNull() ?: continue
+            if (lat !in -90.0..90.0 || lon !in -180.0..180.0) continue
+            val geocoder = Geocoder(applicationContext, Locale.getDefault())
+            fun accept(result: List<android.location.Address>) {
+                val name = result.firstOrNull()?.getAddressLine(0)?.replace(Regex("\\s+"), " ")?.trim()?.take(300)
+                runOnUiThread {
+                    if (!isDestroyed) {
+                        if (!name.isNullOrBlank()) addresses[coordinate] = name else requestedAddresses.remove(coordinate)
+                        addressViewRefresh?.invoke()
+                    }
+                }
+            }
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                try { geocoder.getFromLocation(lat, lon, 1, object : Geocoder.GeocodeListener {
+                    override fun onGeocode(addresses: MutableList<android.location.Address>) = accept(addresses)
+                    override fun onError(errorMessage: String?) { runOnUiThread { requestedAddresses.remove(coordinate) } }
+                }) } catch (_: Exception) { requestedAddresses.remove(coordinate) }
+            } else addressWorker.execute {
+                @Suppress("DEPRECATION")
+                runCatching { geocoder.getFromLocation(lat, lon, 1).orEmpty() }.onSuccess(::accept)
+                    .onFailure { runOnUiThread { requestedAddresses.remove(coordinate) } }
+            }
+        }
+    }
+    private fun suggestPlans() {
+        val note = knowledgeSource() ?: return
+        AlertDialog.Builder(this).setTitle("Планы и задачи ИИ")
+            .setMessage("Передать OpenRouter до 12 000 символов заметки? Запрос может быть платным. Предложения нужно проверить перед добавлением; время события выбирается в календаре.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Анализировать") { _, _ ->
+                knowledgeRequest("/api/ai/plans", org.json.JSONObject().put("id", note.id)
+                    .put("revision", KnowledgeApi.revision(note.text)).put("consent", true)) { reply ->
+                    knowledgeUnchanged(note)
+                    val items = PlanSuggestions.parse(note, reply)
+                    if (items.isEmpty()) return@knowledgeRequest notice("Явных задач или событий не найдено.")
+                    val labels = items.map { item ->
+                        (if (item.kind == "event") "Событие: " else "Задача: ") + item.title + "\n«" + item.quote + "»"
+                    }
+                    AlertDialog.Builder(this).setTitle(if (reply.optBoolean("truncated")) "Первые 12 000 символов · выберите действие" else "Событие — в календарь, задача — в заметку")
+                        .setItems(labels.toTypedArray()) { _, index -> safely {
+                            knowledgeUnchanged(note)
+                            val item = items[index]
+                            val title = item.title
+                            if (item.kind == "event") addToCalendar(note, title, item.quote)
+                            else {
+                                val line = "- [ ] " + title
+                                AlertDialog.Builder(this).setTitle(title)
+                                    .setMessage("Куда добавить задачу? Для передачи в другое приложение откроется системное меню; сохранение завершите в выбранном приложении.")
+                                    .setNegativeButton("Отмена", null)
+                                    .setNeutralButton("В приложение") { _, _ -> safely {
+                                        knowledgeUnchanged(note)
+                                        startActivity(Intent.createChooser(PlanSuggestions.share(item), "Передать задачу"))
+                                    } }
+                                    .setPositiveButton("В заметку") { _, _ -> safely {
+                                        knowledgeUnchanged(note)
+                                        if (note.text.lines().any { it == line }) notice("Такая задача уже есть в заметке.")
+                                        else {
+                                            val field = requireNotNull(editor)
+                                            val existing = field.text.toString()
+                                            val separator = if (existing.endsWith("\n\n")) "" else if (existing.endsWith("\n")) "\n" else "\n\n"
+                                            field.setText(existing + separator + line + "\n")
+                                            flush()
+                                        }
+                                    } }.show()
+                            }
+                        } }.setNegativeButton("Закрыть", null).show()
+                }
+            }.show()
     }
     private fun thumbnail(id:String,size:Int):ImageView {
         val view=ImageView(this).apply{
@@ -792,7 +1027,15 @@ class MainActivity : Activity() {
         }
         return view
     }
-    private fun photoStrip(note:Note):HorizontalScrollView {
+    private fun openAttachment(ref: AttachmentStore.Ref) {
+        if (vault.attachments.read(ref.id) == null) return notice("Вложение пока не загружено. Синхронизируйте библиотеку.")
+        val uri = androidx.core.content.FileProvider.getUriForFile(this, packageName + ".camera", vault.attachments.file(ref.id))
+        val extension = ref.name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT)
+        val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension) ?: "application/octet-stream"
+        val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        startActivity(Intent.createChooser(intent, "Открыть вложение"))
+    }
+    private fun photoStrip(note:Note, attachments: List<AttachmentStore.Ref> = emptyList()):HorizontalScrollView {
         val items=row().apply{gravity=android.view.Gravity.CENTER_VERTICAL}
         for(id in editorImages){
             val view=thumbnail(id,76).apply{
@@ -800,6 +1043,19 @@ class MainActivity : Activity() {
                 setOnClickListener{safely{showPhoto(id,note.id)}}
             }
             items.addView(view,LinearLayout.LayoutParams(dp(76),dp(76)).apply{marginEnd=dp(6)})
+        }
+        for (ref in attachments) {
+            val view = ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = design.panel(design.tint, 8); clipToOutline = true
+                isFocusable = true; isClickable = true; contentDescription = "Открыть изображение " + ref.name
+                setOnClickListener { safely { openAttachment(ref) } }
+            }
+            photoWorker.execute {
+                val bitmap = runCatching { vault.attachments.thumbnail(ref.id, dp(152)) }.getOrNull()
+                runOnUiThread { if (!isDestroyed && view.isAttachedToWindow && bitmap != null) view.setImageBitmap(bitmap) else bitmap?.recycle() }
+            }
+            items.addView(view, LinearLayout.LayoutParams(dp(76), dp(76)).apply { marginEnd = dp(6) })
         }
         return HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false;addView(items)}
     }
@@ -1295,6 +1551,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == CaptureLocation.REQUEST) captureLocation.permissionResult()
+        if (requestCode == CalendarBridge.REQUEST) calendarBridge.permissionResult()
         if (requestCode == 7 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) locate()
     }
     private fun locate() {
@@ -1545,6 +1802,7 @@ class MainActivity : Activity() {
         }
         SyncAccess.enter(syncOwner)
         if(requestCode==8||requestCode==9){safely{importPhoto(data?.data,requestCode==9)};return}
+        if (requestCode == 11) { data?.data?.let { importMarkdownArchive(it) }; return }
         if (requestCode == 5) {
             val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull() ?: return
             captureDraft = if (captureDraft.isBlank()) spoken else "$captureDraft $spoken"
@@ -1571,7 +1829,7 @@ class MainActivity : Activity() {
             } else if (requestCode == 6) {
                 archiveWork("Сохранение архива…") {
                     val notes = vault.all()
-                    val bytes = BackupArchive.encode(notes,vault.photos::read)
+                    val bytes = BackupArchive.encode(notes,vault.photos::read,vault.attachments::read)
                     requireNotNull(contentResolver.openOutputStream(uri, "wt")).use { it.write(bytes); it.flush() }
                     "Архив сохранён. Заметок: " + notes.size
                 }
@@ -1596,7 +1854,7 @@ class MainActivity : Activity() {
                 val id = requireNotNull(exportId)
                 exportId = null
                 archiveWork("Сохранение заметки с вложениями…") {
-                    val bytes = BackupArchive.encode(listOf(vault.read(id)),vault.photos::read)
+                    val bytes = BackupArchive.encode(listOf(vault.read(id)),vault.photos::read,vault.attachments::read)
                     requireNotNull(contentResolver.openOutputStream(uri,"wt")).use{it.write(bytes);it.flush()}
                     "Заметка и её вложения сохранены в переносимый архив."
                 }

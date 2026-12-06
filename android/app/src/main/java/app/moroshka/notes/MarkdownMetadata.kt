@@ -53,22 +53,24 @@ object MarkdownMetadata {
         }
         return result.toString()
     }
+    internal fun outsideInlineCode(line: String): String = mask(line)
+
     fun title(text:String):String = proseLines(text).firstNotNullOfOrNull { (_,line) ->
         heading.find(line)?.groupValues?.get(2)?.trim()?.takeIf { it.isNotEmpty() }
     } ?: "Без названия"
 
     fun links(text:String):List<String> = proseLines(text).flatMap { (_,line) ->
         wiki.findAll(mask(line)).filter { line.substring(it.range)==it.value }
-            .map { it.groupValues[1].trim() }.filter { it.isNotEmpty() }.toList()
+            .map { it.groupValues[1].substringBefore('|').substringBefore('#').trim() }.filter { it.isNotEmpty() }.toList()
     }
     fun removeLink(text:String,target:String):String {
         val data=scan(text)
         for((index,line) in data.prose) {
             val matches=wiki.findAll(mask(line)).filter {
-                line.substring(it.range)==it.value && it.groupValues[1].trim().equals(target,true)
+                line.substring(it.range)==it.value && it.groupValues[1].substringBefore('|').substringBefore('#').trim().equals(target,true)
             }.toList()
             for(match in matches.asReversed())
-                data.lines[index]=data.lines[index].replaceRange(match.range,match.groupValues[1])
+                data.lines[index]=data.lines[index].replaceRange(match.range,match.groupValues[1].substringAfter('|', match.groupValues[1]))
         }
         return data.lines.joinToString("\n")
     }

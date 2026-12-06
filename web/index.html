@@ -2,15 +2,15 @@
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#FCF5F2" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#211B29" media="(prefers-color-scheme: dark)"><link rel="icon" href="/icon.png"><link rel="stylesheet" href="/style.css"><title>Moroshka Notes</title><script type="module" src="/app.js"></script></head>
 <body>
 <div class="shell">
-<aside><div class="brand"><div>Морошка</div></div>
+<aside><div class="brand"><img src="/assets/cloudberry.webp" alt="" aria-hidden="true" width="32" height="32"><div>Морошка</div></div>
 <nav aria-label="Библиотека"><button class="nav-notes" data-view="notes" aria-current="page">Заметки</button><button class="nav-tasks" data-view="tasks">Задачи</button></nav>
 <details id="library-tools" open><summary>Ещё</summary><div class="library-tool-body">
 <button id="connect">Подключение</button><button id="processing-settings">Обработка заметок и OpenRouter</button><label class="auto-sync-control"><input type="checkbox" id="auto-sync"> Автосинхронизация</label>
-<button id="ai-search">Расширенный поиск</button><button id="trash">Корзина сервера</button>
+<button id="ai-search">Расширенный поиск</button><button id="caldav-settings-open">Свой календарь · CalDAV</button><button id="calendar-outbox">Очередь календаря</button><button id="trash">Корзина сервера</button>
 <button id="import">Импорт .md</button><input id="file" type="file" accept=".md,text/markdown,text/plain" multiple hidden>
 <details class="archive-menu"><summary>Резервные копии</summary><p>Все сохранённые заметки и фотографии в одном JSON. Без ключей подключения; файл не зашифрован.</p><button id="backup-export">Сохранить архив</button><button id="backup-import">Восстановить из архива</button><input id="backup-file" type="file" accept=".json,application/json" hidden></details>
 </div></details>
-<div class="connection"><span id="status" role="status">На этом устройстве</span><button id="sync" aria-label="Синхронизировать">Обмен</button></div></aside>
+<div class="connection"><span id="status" role="status">На этом устройстве</span><span id="calendar-queue-indicator" role="status" hidden></span><button id="sync" aria-label="Синхронизировать">Обмен</button></div></aside>
 <main><div id="feed">
 
 <header><h1 id="heading">Заметки</h1><span id="count"></span></header>
@@ -24,7 +24,7 @@
 </form></main>
 <section id="reader" hidden><div class="readerBar"><button id="close" aria-label="Закрыть редактор">← Библиотека</button><button id="export">Экспорт</button></div>
 <label for="body">Markdown</label><textarea id="body" spellcheck="true" placeholder="# Название заметки"></textarea>
-<div id="note-photos" hidden></div><div class="editorActions"><span id="saved" role="status"></span><button id="add-photo">Добавить фото</button><button id="recognize-photo" hidden>Распознать текст</button></div><details id="editor-tools" open><summary>Действия заметки</summary><div class="editorActions"><button id="history">История сервера</button><button id="delete-note">В корзину сервера</button><button id="ai-analyze" class="summary-button">Предложения ИИ</button><button id="ai-links">Предложения связей</button><button id="summary" class="summary-button">Краткое содержание</button></div></details>
+<div id="note-photos" hidden></div><div id="note-attachments" class="editorActions" hidden aria-label="Вложения"></div><div class="editorActions"><span id="saved" role="status"></span><button id="complete-note">Готово</button><button id="calendar-add">В календарь</button><button id="add-photo">Добавить фото</button><button id="recognize-photo" hidden>Распознать текст</button></div><details id="editor-tools" open><summary>Действия заметки</summary><div class="editorActions"><button id="history">История сервера</button><button id="delete-note">В корзину сервера</button><button id="ai-analyze" class="summary-button">Предложения ИИ</button><button id="ai-links">Предложения связей</button><button id="ai-plans">Планы и задачи ИИ</button><button id="calendar-choose">Календарь · выбрать другой</button><button id="summary" class="summary-button">Краткое содержание</button></div></details>
 <div id="related"></div></section></div>
 <input id="photo-file" type="file" accept="image/*" hidden>
 <input id="camera-file" type="file" accept="image/*" capture="environment" hidden>
@@ -52,5 +52,19 @@
 <dialog id="knowledge-dialog" aria-labelledby="knowledge-title"><h2 id="knowledge-title"></h2>
 <p id="knowledge-status" role="status"></p><div id="knowledge-body"></div>
 <form method="dialog"><div class="row"><button>Закрыть</button></div></form></dialog>
+<dialog id="calendar-dialog" aria-labelledby="calendar-title"><h2 id="calendar-title">В календарь</h2>
+<p id="calendar-hint">Проверьте время и выберите способ добавления.</p>
+<label for="calendar-event-title">Название события</label><input id="calendar-event-title" type="text" maxlength="512" required>
+<label for="calendar-time">Начало · местное время</label><input id="calendar-time" type="datetime-local" required><p id="calendar-friendly-time" aria-live="polite"></p>
+<label for="calendar-end">Окончание · местное время</label><input id="calendar-end" type="datetime-local" required><p id="calendar-friendly-end" aria-live="polite"></p>
+<label for="calendar-provider">Календарь</label><select id="calendar-provider"><option value="ics">Файл .ics · Яндекс, Nextcloud и другие</option><option value="google">Google Календарь</option><option value="caldav">Свой календарь · CalDAV</option></select><button id="calendar-configure" type="button" hidden>Подключить CalDAV</button>
+<p id="calendar-status" role="status">Импортируйте файл в выбранный календарь.</p>
+<div class="row"><button id="calendar-cancel">Отмена</button><button id="calendar-confirm" class="primary">Продолжить</button></div></dialog>
+<dialog id="caldav-settings" aria-labelledby="caldav-settings-title"><h2 id="caldav-settings-title">Свой календарь · CalDAV</h2>
+<p>Укажите адрес конкретного календаря и пароль приложения. Пароль хранится в закрытом файле на вашем сервере и не показывается повторно.</p>
+<label for="caldav-url">HTTPS-адрес календаря</label><input id="caldav-url" type="url" autocomplete="url" placeholder="https://…/calendars/…/" required>
+<label for="caldav-user">Имя пользователя</label><input id="caldav-user" type="text" autocomplete="username" required>
+<label for="caldav-password">Пароль приложения</label><input id="caldav-password" type="password" autocomplete="new-password" required>
+<p id="caldav-settings-status" role="status"></p><div class="row"><button id="caldav-settings-cancel">Закрыть</button><button id="caldav-settings-save" class="primary">Проверить и подключить</button></div><button id="caldav-settings-remove" hidden>Отключить календарь</button></dialog>
 <dialog id="message"><h2 id="msgTitle"></h2><p id="msgText"></p><form method="dialog"><button>Закрыть</button></form></dialog>
 </body></html>

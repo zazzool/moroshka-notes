@@ -91,7 +91,7 @@ for language in eng rus; do
   adbc push "$modeldir/$language.traineddata" "/data/local/tmp/moroshka-$language.traineddata"
   adbc shell chmod 644 "/data/local/tmp/moroshka-$language.traineddata"
 done
-for fixture in recoveryFixture backupFixture historyFixture incrementalFixture knowledgeFixture syncGateFixture photoFixture processingFixture designFixture default; do
+for fixture in recoveryFixture backupFixture historyFixture incrementalFixture knowledgeFixture syncGateFixture photoFixture processingFixture designFixture noteReadingFixture calendarFixture default; do
   echo "Running $fixture"
   adbc shell pm clear app.moroshka.notes.debug | grep -Fx Success
   if [[ "$fixture" == designFixture ]]; then
@@ -106,6 +106,10 @@ for fixture in recoveryFixture backupFixture historyFixture incrementalFixture k
       adbc shell run-as app.moroshka.notes.debug cp "/data/local/tmp/moroshka-$language.traineddata" "files/tesseract-v1/tessdata/$language.traineddata"
     done
   fi
+  if [[ "$fixture" == calendarFixture ]]; then
+    adbc shell pm grant app.moroshka.notes.debug android.permission.READ_CALENDAR
+    adbc shell pm grant app.moroshka.notes.debug android.permission.WRITE_CALENDAR
+  fi
   if [[ "$fixture" == default ]]; then
     args=()
   else
@@ -113,5 +117,8 @@ for fixture in recoveryFixture backupFixture historyFixture incrementalFixture k
   fi
   timeout -k 5s 120s adb -s "$ANDROID_SERIAL" shell am instrument -w -r "${args[@]}" "$runner" | tr -d '\r' | tee "$logs/$fixture.txt"
   grep -Fx 'INSTRUMENTATION_CODE: -1' "$logs/$fixture.txt"
+  if [[ "$fixture" == noteReadingFixture ]]; then
+    adbc exec-out run-as app.moroshka.notes.debug cat files/note-reading-screenshot.png >"$logs/note-reading.png" || true
+  fi
 done
 echo "All Android runtime fixtures passed"
