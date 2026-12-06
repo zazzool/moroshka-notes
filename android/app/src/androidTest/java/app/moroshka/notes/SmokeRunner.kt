@@ -378,7 +378,7 @@ class SmokeRunner : Instrumentation() {
         runOnMainSync{
             val editor=requireNotNull(findEditor(activity.window.decorView))
             check(editor.text.toString()==original)
-            check(find(activity.window.decorView){it.contentDescription=="Открыть фотографию"}!=null)
+            check(find(activity.window.decorView){it.tag=="inlinePhoto"}!=null)
             editor.setText(original+"\n\nПравка")
             activity.onBackPressed()
             activity.finish()

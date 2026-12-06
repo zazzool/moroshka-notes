@@ -1111,11 +1111,11 @@ class MainActivity : Activity() {
         startActivity(Intent.createChooser(intent, "Открыть вложение"))
     }
     private fun inlinePhoto(id: String, noteId: String): View = inlineImage(
-        "Фотография. Нажмите для действий, удерживайте для перемещения", { vault.photos.bitmap(id, dp(900)) },
+        "Фотография. Нажмите для действий, удерживайте для перемещения", { vault.photos.bitmap(id, dp(900).coerceAtMost(1440)) },
         { showPhoto(id, noteId) }, { movePhoto(id, noteId) })
 
     private fun inlineAttachment(ref: AttachmentStore.Ref, noteId: String): View = inlineImage(
-        "Открыть изображение " + ref.name, { vault.attachments.thumbnail(ref.id, dp(900)) }, {
+        "Открыть изображение " + ref.name, { vault.attachments.thumbnail(ref.id, dp(900).coerceAtMost(1440)) }, {
             AlertDialog.Builder(this).setTitle(ref.name).setItems(arrayOf("Открыть", "Переместить в тексте")) { _, choice -> safely {
                 if (choice == 0) openAttachment(ref) else moveAttachment(ref, noteId)
             } }.setNegativeButton("Отмена", null).show()
@@ -1132,16 +1132,59 @@ class MainActivity : Activity() {
             setOnClickListener { safely(open) }
             setOnLongClickListener { safely(move); true }
         }
-        photoWorker.execute {
-            val bitmap = runCatching { load() }.getOrNull()
-            runOnUiThread {
-                if (!isDestroyed && image.isAttachedToWindow && bitmap != null) image.setImageBitmap(bitmap)
-                else bitmap?.recycle()
+        val placeholder = label("Загружаем изображение…", 13f).apply {
+            setTextColor(design.muted)
+            gravity = android.view.Gravity.CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        var loading = false
+        var loaded = false
+        fun loadVisible() {
+            if (isDestroyed || !image.isAttachedToWindow) return
+            val visible = image.isShown && image.getGlobalVisibleRect(android.graphics.Rect())
+            if (!visible) {
+                if (loaded && image.drawable != null) {
+                    image.minimumHeight = image.height.coerceAtLeast(dp(120))
+                    image.setImageDrawable(null); placeholder.visibility = View.VISIBLE; loaded = false
+                }
+                return
+            }
+            if (loaded || loading) return
+            loading = true
+            photoWorker.execute {
+                val bitmap = runCatching { load() }.getOrNull()
+                runOnUiThread {
+                    loading = false
+                    if (!isDestroyed && image.isAttachedToWindow) {
+                        loaded = true
+                        if (bitmap != null) { image.setImageBitmap(bitmap); placeholder.visibility = View.GONE }
+                        else placeholder.text = "Изображение недоступно · проверьте синхронизацию"
+                    } else bitmap?.recycle()
+                }
             }
         }
+        image.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            private var observer: android.view.ViewTreeObserver? = null
+            private val scroll = android.view.ViewTreeObserver.OnScrollChangedListener { loadVisible() }
+            private val layout = android.view.ViewTreeObserver.OnGlobalLayoutListener { loadVisible() }
+            override fun onViewAttachedToWindow(v: View) {
+                observer = v.viewTreeObserver
+                observer?.addOnScrollChangedListener(scroll)
+                observer?.addOnGlobalLayoutListener(layout)
+                v.post { loadVisible() }
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                observer?.takeIf { it.isAlive }?.removeOnScrollChangedListener(scroll)
+                observer?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layout)
+                observer = null
+            }
+        })
         return FrameLayout(this).apply {
             setPadding(dp(16), 0, dp(16), 0)
             addView(image, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(placeholder, FrameLayout.LayoutParams(MATCH_PARENT, dp(120), android.view.Gravity.TOP).apply {
+                marginStart = dp(16); marginEnd = dp(16)
+            })
             addView(View(this@MainActivity).apply {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 isClickable = false
@@ -1150,6 +1193,16 @@ class MainActivity : Activity() {
                     intArrayOf((design.surface and 0x00FFFFFF) or 0x55000000, Color.TRANSPARENT))
             }, FrameLayout.LayoutParams(MATCH_PARENT, dp(24), android.view.Gravity.BOTTOM).apply {
                 marginStart = dp(16); marginEnd = dp(16)
+            })
+            addView(ImageButton(this@MainActivity).apply {
+                setImageResource(R.drawable.icon_more)
+                imageTintList = ColorStateList.valueOf(Color.WHITE)
+                scaleType = ImageView.ScaleType.CENTER
+                background = design.panel(0x990F0A12.toInt(), 14)
+                contentDescription = "Действия с изображением"
+                setOnClickListener { safely(open) }
+            }, FrameLayout.LayoutParams(dp(48), dp(48), android.view.Gravity.TOP or android.view.Gravity.END).apply {
+                marginEnd = dp(22); topMargin = dp(6)
             })
         }
     }
