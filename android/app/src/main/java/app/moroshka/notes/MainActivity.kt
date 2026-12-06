@@ -51,7 +51,10 @@ class MainActivity : Activity() {
     private var captureDraft = ""
     private var photoTarget: String? = null
     private var editorImages = emptyList<String>()
+    private var editorInfo = NoteInfo.Data()
+    private var editorHasInfo = false
     private var feedLimit = 40
+    private var favoriteOnly = false
     private val photoWorker = Executors.newFixedThreadPool(2)
     private val addressWorker = Executors.newSingleThreadExecutor()
     private val addresses = mutableMapOf<String, String>()
@@ -109,7 +112,7 @@ class MainActivity : Activity() {
             else {
                 val fresh = vault.all().firstOrNull { it.id == id }
                 if (fresh == null) library()
-                else if (PhotoStore.strip(fresh.text) != editor?.text.toString() || PhotoStore.refs(fresh.text) != editorImages) edit(fresh)
+                else if (NoteInfo.strip(PhotoStore.strip(fresh.text)) != editor?.text.toString() || PhotoStore.refs(fresh.text) != editorImages || NoteInfo.has(fresh.text) != editorHasInfo || NoteInfo.get(fresh.text) != editorInfo) edit(fresh)
             }
         }
         wasStopped = false
@@ -244,7 +247,10 @@ class MainActivity : Activity() {
     }
     private fun flush() {
         handler.removeCallbacks(autoSave)
-        if (dirty) { vault.save(Note(requireNotNull(current), PhotoStore.compose(requireNotNull(editor).text.toString(),editorImages))); dirty = false }
+        if (dirty) {
+            val content=PhotoStore.compose(requireNotNull(editor).text.toString(),editorImages)
+            vault.save(Note(requireNotNull(current), if(editorHasInfo) NoteInfo.put(content,editorInfo) else content)); dirty = false
+        }
     }
     private fun library() {
         current = null
@@ -252,6 +258,7 @@ class MainActivity : Activity() {
         sourceMode = false
         addressViewRefresh = null
         editorImages = emptyList()
+        editorInfo = NoteInfo.Data(); editorHasInfo = false
         root.removeAllViews()
         wallpaper.visibility = if (page == "home") View.VISIBLE else View.GONE
         root.setBackgroundColor(if (page == "home") Color.TRANSPARENT else design.background)
@@ -342,8 +349,12 @@ class MainActivity : Activity() {
     }
 
     private fun homeContent(content: LinearLayout) {
-        val recent=vault.recent()
-        if (recent.isNotEmpty() && !DocumentBackup(this).ready) {
+        val allRecent=vault.recent()
+        val recent=if(favoriteOnly) allRecent.filter { NoteInfo.get(it.text).favorite } else allRecent
+        content.addView(button(if (favoriteOnly) "★ Избранное · показать все" else "☆ Избранное") {
+            favoriteOnly = !favoriteOnly; library()
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+        if (allRecent.isNotEmpty() && !DocumentBackup(this).ready) {
             val card = column().apply {
                 background = design.panel(design.surface, 12, true)
                 setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -355,7 +366,7 @@ class MainActivity : Activity() {
             content.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
         }
         if(recent.isEmpty()){
-            content.addView(label("Здесь появятся ваши заметки. Запишите мысль или сделайте фото ниже.",16f).apply{
+            content.addView(label(if(favoriteOnly && allRecent.isNotEmpty()) "В избранном пока нет заметок." else "Здесь появятся ваши заметки. Запишите мысль или сделайте фото ниже.",16f).apply{
                 setTextColor(design.text)
                 background = design.panel(design.surface, 6)
                 setPadding(dp(12), dp(10), dp(12), dp(10))
@@ -364,7 +375,8 @@ class MainActivity : Activity() {
             var previous=""
             val date=java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM)
             for(note in recent.take(feedLimit)){
-                val day=date.format(java.util.Date(vault.modifiedAt(note.id)))
+                val info=NoteInfo.get(note.text)
+                val day=(if(info.pinned) "Закреплено · " else "") + if(info.created>0) date.format(java.util.Date(info.created)) else "Дата создания неизвестна"
                 if(day!=previous){
                     content.addView(label(day,13f).apply{setTextColor(design.text)
                         background = design.panel(design.surface, 6)
@@ -428,16 +440,18 @@ class MainActivity : Activity() {
     }
 
     private fun storeCapture(): String {
-        val body = CaptureText.compose(captureDraft)
+        val body = NoteInfo.put(CaptureText.compose(captureDraft), NoteInfo.Data(created = System.currentTimeMillis()))
         var text = body
         var draftID = drafts.getString("id", null) ?: java.util.UUID.randomUUID().toString().also {
             check(drafts.edit().putString("id", it).commit()) { "Не удалось сохранить черновик" }
         }
         val existing = vault.all().firstOrNull { it.id == draftID }
         // A previous attempt may already have written the note before draft cleanup failed.
-        if (existing != null && (existing.text == body ||
-                (existing.text.startsWith(body + "\n\n") &&
-                    CaptureLocation.coordinateLine.matches(existing.text.removePrefix(body + "\n\n"))))) {
+        val oldBody = existing?.text?.let(NoteInfo::strip)
+        val newBody = NoteInfo.strip(body)
+        if (existing != null && (oldBody == newBody ||
+                (oldBody != null && oldBody.startsWith(newBody + "\n\n") &&
+                    CaptureLocation.coordinateLine.matches(oldBody.removePrefix(newBody + "\n\n"))))) {
             text = existing.text
         } else if (existing != null) {
             draftID = java.util.UUID.randomUUID().toString()
@@ -456,7 +470,7 @@ class MainActivity : Activity() {
         if (suffix.isBlank() || !visible || syncing) return
         if (current == id) flush()
         val field = if (current == id) editor else null
-        val expected = field?.let { PhotoStore.compose(it.text.toString(), editorImages) }
+        val expected = field?.let { PhotoStore.compose(it.text.toString(), editorImages).let { content -> if(editorHasInfo) NoteInfo.put(content,editorInfo) else content } }
         vault.appendCaptureLocation(id, suffix, expected) ?: return
         if (field != null) {
             val start = field.selectionStart; val end = field.selectionEnd
@@ -562,9 +576,15 @@ class MainActivity : Activity() {
             minimumHeight = dp(48); isFocusable = true
             setOnClickListener { edit(note) }
             setOnLongClickListener {
+                val info=NoteInfo.get(note.text)
                 AlertDialog.Builder(this@MainActivity).setTitle(note.title)
-                    .setItems(arrayOf("Открыть", "Удалить")) { _, choice ->
+                    .setItems(arrayOf("Открыть", if(info.pinned) "Открепить" else "Закрепить", if(info.favorite) "Убрать из избранного" else "В избранное", "Удалить")) { _, choice ->
                         if (choice == 0) edit(note)
+                        else if (choice == 1 || choice == 2) safely {
+                            val fresh=vault.read(note.id); val current=NoteInfo.get(fresh.text)
+                            val next=if(choice==1)current.copy(pinned=!current.pinned) else current.copy(favorite=!current.favorite)
+                            vault.save(fresh.copy(text=NoteInfo.put(fresh.text,next))); library()
+                        }
                         else AlertDialog.Builder(this@MainActivity).setMessage("Удалить эту заметку?")
                             .setNegativeButton("Отмена", null)
                             .setPositiveButton("Удалить") { _, _ -> safely { vault.remove(listOf(note.id)); library() } }.show()
@@ -573,10 +593,11 @@ class MainActivity : Activity() {
             }
             val images=PhotoStore.refs(note.text)
             val body=PhotoStore.preview(NoteState.display(note.text))
-            val time=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT)
-                .format(java.util.Date(vault.modifiedAt(note.id)))
+            val info=NoteInfo.get(note.text)
+            val time=if(info.created>0) java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT)
+                .format(java.util.Date(info.created)) else "Дата создания неизвестна"
             val tags=MarkdownMetadata.tags(note.text)
-            val context=listOf(time,if(images.isNotEmpty())"Фото: "+images.size else "",
+            val context=listOf(if(info.pinned) "📌" else "", if(info.favorite) "★" else "", time,if(images.isNotEmpty())"Фото: "+images.size else "",
                 if(note.links.isNotEmpty())"Связей: "+note.links.distinct().size else "",
                 tags.take(3).joinToString("  "){tag->KnowledgeApi.labels[tag.removePrefix("type-")]?.takeIf{tag.startsWith("type-")} ?: "#"+tag})
                 .filter{it.isNotBlank()}.joinToString(" · ")
@@ -706,7 +727,7 @@ class MainActivity : Activity() {
 
     private fun previewRevision(title: String, content: String) {
         val scroll = ScrollView(this)
-        scroll.addView(label(content, 16f).apply {
+        scroll.addView(label(NoteInfo.strip(content), 16f).apply {
             setPadding(dp(16), dp(12), dp(16), dp(12))
             setTextIsSelectable(true)
         })
@@ -715,7 +736,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Сохранить копию") { _, _ -> safely {
                 // Never resurrect an old UUID or overwrite the current note.
                 flush()
-                edit(vault.create(content))
+                edit(vault.create(NoteInfo.strip(content)))
             } }.show()
     }
 
@@ -794,7 +815,7 @@ class MainActivity : Activity() {
     private fun edit(note: Note, selectTitle: Boolean = false) {
         wallpaper.visibility = View.GONE
         root.setBackgroundColor(design.background)
-        flush(); current = note.id; sourceMode = selectTitle; editorImages=PhotoStore.refs(note.text); root.removeAllViews()
+        flush(); current = note.id; sourceMode = selectTitle; editorImages=PhotoStore.refs(note.text); editorInfo=NoteInfo.get(note.text); editorHasInfo=NoteInfo.has(note.text); root.removeAllViews()
         val bar = row().apply { gravity = android.view.Gravity.CENTER_VERTICAL }; root.addView(bar)
         bar.addView(headerButton(R.drawable.icon_back, "Назад к заметкам") { flush(); library() }, LinearLayout.LayoutParams(dp(48), dp(48)))
         bar.addView(ImageView(this).apply { setImageResource(R.drawable.cloudberry); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO },
@@ -807,7 +828,7 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(4) })
         bar.addView(headerButton(R.drawable.icon_more, "Действия заметки") {
             flush()
-            AlertDialog.Builder(this).setItems(arrayOf("Изменить заголовок", "Теги", "Удалить связь", "Локальный граф", "Экспорт .md", "Поделиться текстом", "История на устройстве", "Предложения ИИ", "Предложения связей", "Экспорт заметки с вложениями", "Краткое содержание", "Связанные заметки", "Планы и задачи ИИ", "В календарь · выбрать другой")) { _, index ->
+            AlertDialog.Builder(this).setItems(arrayOf("Изменить заголовок", "Теги", "Удалить связь", "Локальный граф", "Экспорт .md", "Поделиться текстом", "История на устройстве", "Предложения ИИ", "Предложения связей", "Экспорт заметки с вложениями", "Краткое содержание", "Связанные заметки", "Планы и задачи ИИ", "В календарь · выбрать другой", if(NoteInfo.get(note.text).pinned) "Открепить" else "Закрепить", if(NoteInfo.get(note.text).favorite) "Убрать из избранного" else "В избранное")) { _, index ->
                 safely {
                     when (index) {
                         0 -> renameTitle()
@@ -849,15 +870,25 @@ class MainActivity : Activity() {
                         11 -> connections(vault.read(note.id))
                         12 -> suggestPlans()
                         13 -> addToCalendar(vault.read(note.id), chooseCalendar = true)
+                        14, 15 -> {
+                            val fresh=vault.read(note.id); val info=NoteInfo.get(fresh.text)
+                            val next=if(index==14)info.copy(pinned=!info.pinned) else info.copy(favorite=!info.favorite)
+                            val updated=vault.save(fresh.copy(text=NoteInfo.put(fresh.text,next)));edit(updated)
+                        }
                     }
                 }
             }.show()
         },
             LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(8) })
+        val created=NoteInfo.get(note.text).created
+        val dateFormat=java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM,java.text.DateFormat.SHORT)
+        root.addView(label((if(created>0) "Создано: " + dateFormat.format(java.util.Date(created)) else "Дата создания неизвестна") +
+            " · Изменено: " + dateFormat.format(java.util.Date(vault.modifiedAt(note.id))), 12f).apply { setTextColor(design.muted) },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin=dp(8) })
         val field = EditText(this).apply {
             gravity = android.view.Gravity.TOP
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            typeface = design.regular; textSize = 16f; setText(PhotoStore.strip(note.text))
+            typeface = design.regular; textSize = 16f; setText(NoteInfo.strip(PhotoStore.strip(note.text)))
             setTextColor(design.text)
             background = design.panel(design.surface, 20, true)
             setPadding(dp(16), dp(16), dp(16), dp(16)); setLineSpacing(dp(5).toFloat(), 1f)
@@ -903,7 +934,7 @@ class MainActivity : Activity() {
         fun updateReader() {
             readerFlow.removeAllViews()
             var first = true
-            val source = CaptureText.display(NoteState.display(field.text.toString()))
+            val source = CaptureText.display(NoteInfo.strip(NoteState.display(field.text.toString())))
             for (part in InlineMedia.parts(source, editorImages, attachedImages)) when (part) {
                 is InlineMedia.Part.Text -> {
                     val text = if (first) reader else TextView(this).apply {
@@ -1531,7 +1562,7 @@ class MainActivity : Activity() {
             knowledgeUnchanged(note)
             val updated=KnowledgeApi.metadata(note.text,if(all||selected[0])heading else null,
                 tags.filterIndexed{i,_->all||selected[i+2]},if(all||selected[1])category else null)
-            editor?.setText(PhotoStore.strip(updated));flush()
+            editor?.setText(NoteInfo.strip(PhotoStore.strip(updated)));flush()
         }
         AlertDialog.Builder(this).setTitle(if(local)"Предложения · локальные правила" else if(reply.optBoolean("truncated"))"Предложения ИИ · первые 12 000 символов" else "Предложения ИИ · сервер")
             .setMultiChoiceItems(choices.toTypedArray(),selected){_,i,v->selected[i]=v}
@@ -1625,7 +1656,7 @@ class MainActivity : Activity() {
                             knowledgeUnchanged(source)
                             val actual=vault.read(target.id)
                             check(actual.text==target.text){"Целевая заметка изменилась."}
-                            editor?.setText(PhotoStore.strip(KnowledgeApi.link(source.text,actual.title,vault.all().map{it.title},source.links)))
+                            editor?.setText(NoteInfo.strip(PhotoStore.strip(KnowledgeApi.link(source.text,actual.title,vault.all().map{it.title},source.links))))
                             flush()
                         }}.show()
                 }

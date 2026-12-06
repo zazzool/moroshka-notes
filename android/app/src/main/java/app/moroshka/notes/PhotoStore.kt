@@ -51,7 +51,7 @@ internal class PhotoStore(private val context: Context) {
         }
         fun preview(text:String):String {
             val attachments = AttachmentStore.refs(text).associate { "[Вложение: " + it.name + "](moroshka-asset:" + it.id + ")" to "📎 " + it.name }
-            val body=MarkdownMetadata.proseLines(CaptureText.display(NoteState.display(strip(text)))).map{it.second.trim()}.map { attachments[it] ?: it }
+            val body=MarkdownMetadata.proseLines(CaptureText.display(NoteInfo.strip(NoteState.display(strip(text))))).map{it.second.trim()}.map { attachments[it] ?: it }
                 .filterNot { CaptureLocation.coordinateLine.matches(it) }
                 .filterNot { it.matches(Regex("^<!-- moroshka-photo: [0-9a-f]{64} -->$")) }
                 .filterNot { it.matches(Regex("^<!-- moroshka-import-path-base64: [A-Za-z0-9+/=]+ -->$")) }

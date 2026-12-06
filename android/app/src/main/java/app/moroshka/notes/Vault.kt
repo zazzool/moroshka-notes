@@ -38,8 +38,10 @@ class Vault(context: Context) {
             .distinct().map { read(it.removeSuffix(".md")) }.sortedBy { it.title.lowercase() }
     }
     fun modifiedAt(id:String):Long = file(id).baseFile.lastModified()
-    fun recent(): List<Note> = all().sortedByDescending { modifiedAt(it.id) }
-    fun create(text: String, withBackup: Boolean = true) = save(Note(UUID.randomUUID().toString(), text), withBackup)
+    fun recent(): List<Note> = all().sortedWith(compareByDescending<Note> { NoteInfo.get(it.text).pinned }
+        .thenByDescending { NoteInfo.get(it.text).created }.thenBy { it.id })
+    fun create(text: String, withBackup: Boolean = true) = save(Note(UUID.randomUUID().toString(),
+        if (NoteInfo.get(text).created > 0) text else NoteInfo.put(text, NoteInfo.Data(created = System.currentTimeMillis()))), withBackup)
     fun save(note: Note, withBackup: Boolean = true): Note = synchronized(writeLock) {
         val bytes = note.text.toByteArray(Charsets.UTF_8)
         require(bytes.size <= 512 * 1024) { "Предел одной заметки — 512 КиБ" }
@@ -71,6 +73,12 @@ class Vault(context: Context) {
         if (expected != null && note.text != expected) return@synchronized null
         if (NotePresentation.locations(note.text).isNotEmpty()) return@synchronized null
         save(note.copy(text = note.text + suffix))
+    }
+
+    /** Rehydrate an immutable, verified folder revision without changing the live note. */
+    internal fun importHistorical(id: String, text: String) = synchronized(writeLock) {
+        val current = read(id)
+        if (current.text != text) history.record(id, text.toByteArray(Charsets.UTF_8))
     }
 
     fun versions(id: String): List<SavedVersion> = synchronized(writeLock) {
@@ -246,7 +254,7 @@ class Vault(context: Context) {
             val localHash = MessageDigest.getInstance("SHA-256").digest(current.text.toByteArray(Charsets.UTF_8))
                 .joinToString("") { "%02x".format(it) }
             if (localHash != base) {
-                val copy = "# Конфликт · " + current.title + "\n\n" + current.text
+                val copy = "# Конфликт · " + current.title + "\n\n" + NoteInfo.strip(current.text)
                 create(if (copy.toByteArray(Charsets.UTF_8).size <= 512 * 1024) copy else current.text)
                 conflicts++
             }
@@ -281,7 +289,7 @@ class Vault(context: Context) {
                 if (revision != base) {
                     local {
                         if (localHash != base) {
-                            val copy = "# Конфликт · " + note.title + "\n\n" + note.text
+                            val copy = "# Конфликт · " + note.title + "\n\n" + NoteInfo.strip(note.text)
                             create(if (copy.toByteArray(Charsets.UTF_8).size <= 512 * 1024) copy else note.text)
                             conflicts++
                         }

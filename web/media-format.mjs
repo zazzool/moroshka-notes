@@ -1,4 +1,5 @@
 import {scan,titleOf,tagsOf,linksOf} from './markdown.mjs'
+import {withoutNoteInfo} from './note-info.mjs'
 import {attachmentRefs} from './attachment-format.mjs'
 
 export const maxImageBytes=2*1024*1024
@@ -36,7 +37,7 @@ export function appendImage(text,id){
 }
 export function feedContent(text){
   const attachments=new Map(attachmentRefs(text).map(({id,name})=>['[Вложение: '+name+'](moroshka-asset:'+id+')','📎 '+name]))
-  const body=scan(setCompleted(text,false)).prose.map(({line})=>line.trim()).map(line=>attachments.get(line)||line)
+  const body=scan(withoutNoteInfo(setCompleted(text,false))).prose.map(({line})=>line.trim()).map(line=>attachments.get(line)||line)
     .filter(line=>line&&!/^<!-- moroshka-(?:(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+|photo: [0-9a-f]{64}) -->$/.test(line)&&!/^#{1,6}(?:\s|$)/.test(line)&&!reference.test(line)&&!/^(?:#[\p{L}\p{N}_-]+\s*)+$/u.test(line))
     .join(' ').replace(/\[\[([^\]]+)\]\]/g,'$1').replace(/\s+/g,' ').trim()
   const title=titleOf(text)

@@ -1,3 +1,4 @@
+import { noteInfo, setNoteInfo, withoutNoteInfo, hasNoteInfo } from '/note-info.mjs'
 import { enqueueEvent, listEvents, removeEvent, markEventError } from '/calendar-outbox.mjs'
 import { encodeArchive, decodeArchiveBundle, planRestore, maxArchiveBytes } from '/backup.mjs'
 import { pullSnapshot } from '/sync-pull.mjs'
@@ -45,7 +46,7 @@ function put(note) {
   if (note.dirty && !exchangeActive) requestAuto(AUTO_DELAY)
 }
 function create(text) {
-  const n = { id: crypto.randomUUID(), text, base: null, dirty: true }
+  const n = { id: crypto.randomUUID(), text: setNoteInfo(text,{created:Date.now(),pinned:false,favorite:false}), base: null, dirty: true }
   put(n)
   return n
 }
@@ -63,12 +64,13 @@ function action(label, callback) {
 }
 function persistEditor() {
   if (!dirtyEditor || !selected) return
-  put({ ...notes.get(selected), text: composeImages($('body').value,imageRefs(notes.get(selected).text)), dirty: true })
+  const previous=notes.get(selected), content=composeImages($('body').value,imageRefs(previous.text))
+  put({ ...previous, text: hasNoteInfo(previous.text)?setNoteInfo(content,noteInfo(previous.text)):content, dirty: true })
   dirtyEditor = false; $('saved').textContent = 'Сохранено на устройстве'
 }
 function select(id) {
   persistEditor(); selected = id; $('reader').hidden = !id
-  if (id) { $('body').value = stripImages(notes.get(id).text); $('saved').textContent = notes.get(id).dirty ? 'На устройстве' : 'Синхронизировано' }
+  if (id) { $('body').value = withoutNoteInfo(stripImages(notes.get(id).text)); $('saved').textContent = notes.get(id).dirty ? 'На устройстве' : 'Синхронизировано' }
   render()
   if (!id && autoEnabled && !exchangeActive) requestAuto(AUTO_DELAY)
 }
@@ -93,17 +95,24 @@ function render() {
   $('capture').hidden = false
   $('recognize-photo').hidden = !selected || !imageRefs(notes.get(selected).text).length
   if(selected) $('complete-note').textContent = isCompleted(notes.get(selected).text) ? 'Вернуть в работу' : 'Готово'
+  if(selected){
+    const n=notes.get(selected), info=noteInfo(n.text)
+    $('pin-note').textContent=info.pinned?'Открепить':'Закрепить'
+    $('favorite-note').textContent=info.favorite?'Убрать из избранного':'В избранное'
+    $('note-dates').textContent=(info.created?'Создано: '+new Date(info.created).toLocaleString('ru-RU'):'Дата создания неизвестна')+(n.modifiedAt?' · Изменено: '+new Date(n.modifiedAt).toLocaleString('ru-RU'):'')
+  }
   if (selected) $('export').textContent = imageRefs(notes.get(selected).text).length || attachmentRefs(notes.get(selected).text).length ? 'Экспорт с вложениями' : 'Скачать .md'
   const list = $('items'); list.replaceChildren()
   const q = norm($('search').value)
   let count = 0
-  const ordered=[...notes.values()].sort((a,b)=>(b.modifiedAt||0)-(a.modifiedAt||0)||a.id.localeCompare(b.id))
+  const ordered=[...notes.values()].sort((a,b)=>Number(noteInfo(b.text).pinned)-Number(noteInfo(a.text).pinned)||noteInfo(b.text).created-noteInfo(a.text).created||a.id.localeCompare(b.id))
   let previousDay=''
   for (const n of ordered) {
     if (!norm(n.text).includes(q)) continue
-    if (view === 'notes') {
+    if (view === 'notes' || view === 'favorites') {
+      const info=noteInfo(n.text);if(view==='favorites'&&!info.favorite)continue
       if(count>=feedLimit)break
-      const day=n.modifiedAt?new Date(n.modifiedAt).toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'}):'Без даты'
+      const day=(info.pinned?'Закреплено · ':'')+(info.created?new Date(info.created).toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric'}):'Дата создания неизвестна')
       if(day!==previousDay){list.append(el('div',day,'feed-day'));previousDay=day}
       const b = action('', () => select(n.id)); b.className = 'note'
       if (n.id === selected) b.setAttribute('aria-current','true')
@@ -113,11 +122,11 @@ function render() {
       body.append(el('span',context.body,'note-excerpt'))
       if(context.title!=='Без названия'&&context.title!==context.body&&!context.body.startsWith(context.title+' '))
         body.append(el('span',context.title,'note-heading'))
-      const time=n.modifiedAt?new Date(n.modifiedAt).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):'Дата неизвестна'
-      const info=[(n.timeSource==='received'?'Получено ':'')+time,
+      const time=info.created?new Date(info.created).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'}):''
+      const details=[info.pinned?'📌':'',info.favorite?'★':'',time,
         context.images?'Фото: '+context.images:'',context.links?'Связей: '+context.links:'',
         ...context.tags.slice(0,3).map(t=>t.startsWith('type-')&&categoryLabels[t.slice(5)]?categoryLabels[t.slice(5)]:'#'+t)]
-      body.append(el('span',info.filter(Boolean).join(' · '),'note-context'))
+      body.append(el('span',details.filter(Boolean).join(' · '),'note-context'))
       b.append(body)
       const id=imageRefs(n.text)[0]
       if(id)b.append(photoThumbnail(id,'note-photo'))
@@ -130,7 +139,7 @@ function render() {
         check.onchange = () => {
           try {
             const lines = n.text.split('\n'); lines[i] = lines[i].replace(/\[[ xX]\]/,check.checked ? '[x]' : '[ ]')
-            put({...n,text:lines.join('\n'),dirty:true}); if (selected === n.id) $('body').value = stripImages(notes.get(n.id).text)
+            put({...n,text:lines.join('\n'),dirty:true}); if (selected === n.id) $('body').value = withoutNoteInfo(stripImages(notes.get(n.id).text))
             render()
           } catch(e) { report(e); render() }
         }
@@ -239,7 +248,7 @@ function applySynced(note) {
   put(note)
   if (selected === note.id) {
     // Preserve focus and selection if text has not changed.
-    if ($('body').value !== stripImages(note.text)) $('body').value = stripImages(note.text)
+    if ($('body').value !== withoutNoteInfo(stripImages(note.text))) $('body').value = withoutNoteInfo(stripImages(note.text))
     $('saved').textContent = note.dirty ? 'На устройстве' : 'Синхронизировано'
   }
 }
@@ -317,7 +326,7 @@ async function sync(automatic = false) {
       if (r && (!n.dirty || r.revision !== n.base)) {
         if (automatic && selected === id) { deferred = true; continue }
         if (n.dirty) {
-          const copy = '# Конфликт · ' + title(n) + '\n\n' + n.text
+          const copy = '# Конфликт · ' + title(n) + '\n\n' + withoutNoteInfo(n.text)
           create(new Blob([copy]).size > 512*1024 ? n.text : copy)
           conflicts++
         }
@@ -412,7 +421,7 @@ async function openServerArchive(kind, id = null) {
           if (typeof note.text !== 'string') throw Error('Некорректный ответ сервера')
           archiveText = note.text
           archiveSourceId = kind === 'trash' ? row.id : null
-          $('archive-preview').textContent = note.text
+          $('archive-preview').textContent = withoutNoteInfo(note.text)
           $('archive-preview').hidden = false
           $('archive-copy').disabled = false
           $('archive-history').hidden = kind !== 'trash'
@@ -538,7 +547,7 @@ async function analyzeNote(){
         category:all||category.checked?result.category:null,tags:tagOptions.filter(t=>all||t.box.checked).map(t=>t.tag)})
       if(text!==source.text){
         put({...notes.get(source.id),text,dirty:true})
-        $('body').value=stripImages(text); $('saved').textContent='Сохранено на устройстве'; render()
+        $('body').value=withoutNoteInfo(stripImages(text)); $('saved').textContent='Сохранено на устройстве'; render()
       }
       d.close()
     }
@@ -817,7 +826,7 @@ async function suggestPlans(){
         }else{
           const text=appendSuggestedTask(source.text,item.title)
           if(text===source.text){d.status('Такая задача уже есть в заметке.');return}
-          put({...source,text,dirty:true});$('body').value=stripImages(text);$('saved').textContent='Сохранено на устройстве';render();d.close()
+          put({...source,text,dirty:true});$('body').value=withoutNoteInfo(stripImages(text));$('saved').textContent='Сохранено на устройстве';render();d.close()
         }
       }))
       d.body.append(block)
@@ -839,7 +848,7 @@ async function suggestLinks(){
         const target=notes.get(item.id)
         if(!target||title(target)!==item.title||(local?target.text!==item.text:target.dirty||target.base!==item.revision))throw Error('Целевая заметка изменилась. Повторите запрос.')
         const text=appendLink(source.text,item.title,[...notes.values()].map(title),links(source.text))
-        if(text!==source.text){put({...source,text,dirty:true});$('body').value=stripImages(text);$('saved').textContent='Сохранено на устройстве';render()}
+        if(text!==source.text){put({...source,text,dirty:true});$('body').value=withoutNoteInfo(stripImages(text));$('saved').textContent='Сохранено на устройстве';render()}
         d.close()
       }))
     }
@@ -957,7 +966,7 @@ async function showPhoto(id){
       const current=notes.get(source.id)
       if(!current||selected!==source.id||current.text!==source.text)throw Error('Заметка изменилась. Откройте фотографию снова.')
       const text=composeImages(stripImages(current.text),imageRefs(current.text).filter(v=>v!==id))
-      put({...current,text,dirty:true});$('body').value=stripImages(text);dialog.close();render()
+      put({...current,text,dirty:true});$('body').value=withoutNoteInfo(stripImages(text));dialog.close();render()
     }catch(e){$('photo-status').textContent=e.message}
   }
   $('ocr-start').onclick=async()=>{
@@ -997,7 +1006,7 @@ async function showPhoto(id){
       const current=notes.get(source.id)
       if(!current||selected!==source.id||current.text!==source.text)throw Error('Заметка изменилась. Повторите распознавание.')
       const text=composeImages(stripImages(current.text)+'\n\n'+$('ocr-text').value,imageRefs(current.text))
-      put({...current,text,dirty:true});$('body').value=stripImages(text);dialog.close();render()
+      put({...current,text,dirty:true});$('body').value=withoutNoteInfo(stripImages(text));dialog.close();render()
     }catch(e){$('photo-status').textContent=e.message}
   }
 }
@@ -1149,9 +1158,16 @@ function start() {
       const note=notes.get(selected)
       if(!note)return
       const text=setCompleted(note.text,!isCompleted(note.text))
-      put({...note,text,dirty:true}); $('body').value=stripImages(text); render()
+      put({...note,text,dirty:true}); $('body').value=withoutNoteInfo(stripImages(text)); render()
     } catch(e) { report(e) }
   }
+  function toggleInfo(which){
+    persistEditor();const note=notes.get(selected);if(!note)return
+    const info=noteInfo(note.text);info[which]=!info[which]
+    const text=setNoteInfo(note.text,info);put({...note,text,dirty:true});$('body').value=withoutNoteInfo(stripImages(text));render()
+  }
+  $('pin-note').onclick=()=>{try{toggleInfo('pinned')}catch(e){report(e)}}
+  $('favorite-note').onclick=()=>{try{toggleInfo('favorite')}catch(e){report(e)}}
   $('body').oninput = () => {
     dirtyEditor = true
     try { persistEditor(); render() } catch(e) { $('saved').textContent = e.message }

@@ -18,6 +18,7 @@ const assets = new Map([
   ['/knowledge.mjs', ['knowledge.mjs', 'text/javascript']],
   ['/calendar.mjs', ['calendar.mjs', 'text/javascript']],
   ['/calendar-outbox.mjs', ['calendar-outbox.mjs', 'text/javascript']],
+  ['/note-info.mjs', ['note-info.mjs', 'text/javascript']],
   ['/markdown.mjs', ['markdown.mjs', 'text/javascript']],
   ['/processing.mjs',['processing.mjs','text/javascript']], ['/local-ocr.mjs',['local-ocr.mjs','text/javascript']],
   ['/media-format.mjs', ['media-format.mjs', 'text/javascript']],

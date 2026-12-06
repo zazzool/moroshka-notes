@@ -38,6 +38,11 @@ class DocumentBackup(private val context: Context) {
         for (note in live + deleted) for (ref in AttachmentStore.refs(note.text)) requireNotNull(vault.attachments.read(ref.id)) { "В папке отсутствует вложение заметки" }
         for (note in deleted) vault.restoreDeleted(note)
         vault.restoreFolderNotes(live)
+        // Only attach a folder's history if its chosen head is the same live note.
+        // A conflict may have been restored as a copy; never mix histories.
+        val current = vault.all().associateBy { it.id }
+        val safeHeads = live.filter { current[it.id]?.text == it.text }.map { it.id }.toSet()
+        for (version in stored) if (version.id in safeHeads) vault.importHistorical(version.id, version.text)
         check(prefs.edit().putString("tree", uri.toString()).commit())
         for (note in vault.all()) save(note)
     }

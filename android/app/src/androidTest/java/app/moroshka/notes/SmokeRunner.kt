@@ -222,7 +222,19 @@ class SmokeRunner : Instrumentation() {
     private fun historyFixture(): String {
         val vault = Vault(targetContext)
         val first = vault.create("# История\n\nПервый текст", false)
-        val next = first.copy(text = "# История\n\nВторой текст")
+        val info = NoteInfo.get(first.text)
+        check(info.created > 0 && !info.pinned && !info.favorite)
+        val flagged = NoteInfo.put(first.text, info.copy(pinned = true, favorite = true))
+        check(NoteInfo.get(flagged) == info.copy(pinned = true, favorite = true))
+        check(NoteInfo.strip(flagged) == "# История\n\nПервый текст")
+        val orderA = vault.save(Note(java.util.UUID.randomUUID().toString(), NoteInfo.put("# A", NoteInfo.Data(created=1))), false)
+        val orderB = vault.save(Note(java.util.UUID.randomUUID().toString(), NoteInfo.put("# B", NoteInfo.Data(created=2))), false)
+        vault.save(orderA.copy(text=NoteInfo.put("# A\n\nПравка", NoteInfo.Data(created=1))), false)
+        check(vault.recent().indexOfFirst { it.id == orderB.id } < vault.recent().indexOfFirst { it.id == orderA.id })
+        vault.save(orderA.copy(text=NoteInfo.put("# A", NoteInfo.Data(created=1,pinned=true))), false)
+        check(vault.recent().first().id == orderA.id)
+        vault.remove(listOf(orderA.id,orderB.id))
+        val next = first.copy(text = NoteInfo.put("# История\n\nВторой текст", NoteInfo.get(first.text)))
         vault.save(next, false)
         vault.save(next, false)
         val version = vault.versions(first.id).single()
@@ -242,6 +254,12 @@ class SmokeRunner : Instrumentation() {
         check(vault.all().none { it.id == first.id })
         check(vault.trashEntries().any { it.name == deleted.name })
         check(vault.versions(first.id).size == 2)
+        val historyTarget = vault.create("# Текущая", false)
+        vault.importHistorical(historyTarget.id, "# Архивная")
+        val imported = vault.versions(historyTarget.id).single()
+        check(vault.versionText(historyTarget.id, imported.revision) == "# Архивная")
+        check(vault.read(historyTarget.id).text == historyTarget.text)
+        vault.remove(listOf(historyTarget.id))
         check(runCatching { vault.trashText("../connection") }.isFailure)
         check(runCatching { vault.versionText(first.id, "../bad") }.isFailure)
         return "History-and-trash-ok"
@@ -654,7 +672,7 @@ class SmokeRunner : Instrumentation() {
         }
         val vault = Vault(targetContext)
         val note = vault.all().single { it.title == MarkdownMetadata.title(source) }
-        check(NoteState.completed(note.text) && NoteState.display(note.text) == source)
+        check(NoteState.completed(note.text) && NoteInfo.strip(NoteState.display(note.text)) == source)
         vault.remove(listOf(note.id))
         return "Note-reading-and-completion-ok"
     }
@@ -781,7 +799,7 @@ class SmokeRunner : Instrumentation() {
             }
             val vault = Vault(targetContext)
             val note = vault.all().single { it.title == title }
-            check(note.text == edited && note.links == listOf("Лес"))
+            check(NoteInfo.strip(note.text) == edited && note.links == listOf("Лес"))
             var removed = false
             if (args.containsKey("fixtureCa")) {
                 val store = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null) }
@@ -802,7 +820,7 @@ class SmokeRunner : Instrumentation() {
             }
             if (!removed) vault.remove(listOf(note.id))
             check(vault.all().none { it.id == note.id })
-            check(java.io.File(targetContext.filesDir, "trash/${note.id}.md").readText() == edited)
+            check(NoteInfo.strip(java.io.File(targetContext.filesDir, "trash/${note.id}.md").readText()) == edited)
             runOnMainSync { activity.finish() }
             note.id
         }
