@@ -25,7 +25,7 @@ internal object InlineMedia {
         val start = if (heading == null) {
             if (lines.firstOrNull() == "<!-- moroshka:completed -->" && lines.getOrNull(1)?.isBlank() == true) 2 else 0
         } else heading + 1
-        val result = mutableListOf(Position("Сразу после заголовка", start))
+        val result = mutableListOf(Position(if (heading == null) "В начале текста" else "Сразу после заголовка", start))
         for (i in start until lines.size) {
             if (result.size >= 32) break
             val line = lines[i].trim()

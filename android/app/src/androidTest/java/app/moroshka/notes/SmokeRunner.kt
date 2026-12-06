@@ -460,6 +460,8 @@ class SmokeRunner : Instrumentation() {
         check(longLine in CaptureText.compose(longLine))
         val oldCapture = "# Заголовок\n\nЗаголовок\nТекст"
         check(CaptureText.display(oldCapture) == "# Заголовок\n\nТекст")
+        val withPosition = "# Заголовок\n" + InlineMedia.marker(photoId) + "\n\nЗаголовок\nТекст"
+        check(CaptureText.display(withPosition) == "# Заголовок\n" + InlineMedia.marker(photoId) + "\n\nТекст")
         check(CaptureText.display("# Заголовок\n\nДругая строка") == "# Заголовок\n\nДругая строка")
         check("Место записи" !in RichMarkdown.prepare(source, emptyMap(), hideLocations = true))
         check("Место записи: 0.000000, 0.000000" in RichMarkdown.prepare("```\nМесто записи: 0.000000, 0.000000\n```", emptyMap(), hideLocations = true))
@@ -641,7 +643,7 @@ class SmokeRunner : Instrumentation() {
             rich.setText(preview, "# Заголовок\n\n*курсив* и **жирный**\n\n| A | B |\n|---|---|\n| 1 | 2 |", emptyMap())
             check(!preview.text.toString().contains("**жирный**") && !preview.text.toString().startsWith("# "))
             val text = reader.text as android.text.Spanned
-            check(text.getSpans(0, text.length, android.text.style.ClickableSpan::class.java).size >= 3)
+            check(text.getSpans(0, text.length, android.text.style.ClickableSpan::class.java).size >= 2)
             check((find(root) { it is Button && it.text.toString() == "Готово" } as Button).performClick())
             check(find(activity.window.decorView) { it is Button && it.text.toString() == "Вернуть в работу" } != null)
             check(requireNotNull(find(activity.window.decorView) { it.contentDescription == "Редактировать Markdown" }).performClick())

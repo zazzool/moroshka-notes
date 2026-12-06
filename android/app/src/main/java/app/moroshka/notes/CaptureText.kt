@@ -28,11 +28,17 @@ internal object CaptureText {
         val lines = text.split('\n').toMutableList()
         if (lines.size < 3) return text
         val heading = Regex("^# (.+)$").matchEntire(lines[0])?.groupValues?.get(1) ?: return text
-        if (lines[1].isNotBlank() || lines[2].trim() != heading || !plain(heading)) return text
-        lines.removeAt(2)
-        val existing = MarkdownMetadata.tags(lines.drop(2).joinToString("\n")).map { it.lowercase() }.toSet()
+        var index = 1
+        var blank = false
+        while (index < lines.size && (lines[index].isBlank() || lines[index].matches(Regex("^<!-- moroshka-photo: [0-9a-f]{64} -->$")))) {
+            blank = blank || lines[index].isBlank()
+            index++
+        }
+        if (!blank || index >= lines.size || lines[index].trim() != heading || !plain(heading)) return text
+        lines.removeAt(index)
+        val existing = MarkdownMetadata.tags(lines.drop(1).joinToString("\n")).map { it.lowercase() }.toSet()
         val missing = MarkdownMetadata.tags(heading).filter { it.lowercase() !in existing }
-        if (missing.isNotEmpty()) lines.add(2, missing.joinToString(" ") { "#$it" })
+        if (missing.isNotEmpty()) lines.add(index, missing.joinToString(" ") { "#$it" })
         return lines.joinToString("\n")
     }
 }
