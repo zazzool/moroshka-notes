@@ -40,7 +40,7 @@ internal class RichMarkdown(context: Context, design: Design, onLink: (String, S
 
     fun setText(view: TextView, source: String, addresses: Map<String, String>) {
         view.movementMethod = TableAwareMovementMethod.create()
-        markwon.setMarkdown(view, prepare(source, addresses))
+        markwon.setMarkdown(view, prepare(source, addresses, hideLocations = true))
     }
 
     companion object {
@@ -50,13 +50,14 @@ internal class RichMarkdown(context: Context, design: Design, onLink: (String, S
         private val coordinates = Regex("Место записи: (-?\\d{1,2}\\.\\d{6}), (-?\\d{1,3}\\.\\d{6})")
         private fun label(value: String) = value.replace("\\", "\\\\").replace("[", "\\[").replace("]", "\\]").replace("\n", " ")
         private fun link(text: String, type: String, value: String) = "[" + label(text) + "](moroshka://" + type + "?value=" + Uri.encode(value) + ")"
-        fun prepare(source: String, addresses: Map<String, String>): String {
-            val text = NoteState.display(PhotoStore.strip(source))
+        fun prepare(source: String, addresses: Map<String, String>, hideLocations: Boolean = false): String {
+            val text = CaptureText.display(NoteState.display(PhotoStore.strip(source)))
             val prose = MarkdownMetadata.proseLines(text).map { it.first }.toSet()
             return text.split('\n').mapIndexed { index, line ->
                 if (index !in prose) line else {
                     val location = coordinates.matchEntire(line.trim())
-                    if (location != null) {
+                    if (location != null && hideLocations) ""
+                    else if (location != null) {
                         val value = location.groupValues[1] + "," + location.groupValues[2]
                         link("📍 " + (addresses[value] ?: "Открыть место на карте"), "geo", value)
                     } else token.replace(line) { m ->

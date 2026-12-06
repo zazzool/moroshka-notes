@@ -91,12 +91,14 @@ test('task and event suggestions require consent, cite source and preserve the n
 test('AI excludes imported metadata, keeps code examples and grounds suggestions in the original',async t=>{
   const {api,add,calls,setOverride}=await fixture(t)
   const hidden='<!-- moroshka-keep-json-base64: '+Buffer.from('synthetic private export').toString('base64')+' -->'
-  const text=hidden+'\n\n# План\n\nПозвонить врачу\n\n```\n'+hidden+'\n```'
+  const photo='<!-- moroshka-photo: '+ 'a'.repeat(64) +' -->'
+  const text=hidden+'\n'+photo+'\n\n# План\n\nПозвонить врачу\n\n```\n'+hidden+'\n```'
   const n=await add(text), input={id:n.id,revision:n.revision,consent:true}
   const result=await (await api('/api/ai/analyze','POST',input)).json()
   assert.equal(result.truncated,false)
   const sent=calls.at(-1).body.messages[1].content
-  assert.ok(sent.startsWith('\n# План'))
+  assert.ok(!sent.includes(photo))
+  assert.ok(sent.trimStart().startsWith('# План'))
   assert.ok(sent.includes('```\n'+hidden+'\n```'))
   assert.equal(sent.split(hidden).length,2)
   setOverride(()=>Response.json({choices:[{message:{content:JSON.stringify({items:[{kind:'task',title:'Позвонить',quote:'Позвонить врачу'}]})}}]}))

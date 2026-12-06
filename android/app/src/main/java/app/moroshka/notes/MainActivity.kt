@@ -102,6 +102,7 @@ class MainActivity : Activity() {
         super.onStart()
         SyncAccess.enter(syncOwner)
         visible = true
+        captureLocation.warmUp()
         if (wasStopped && !syncing && !dirty) safely {
             val id = current
             if (id == null) library()
@@ -116,6 +117,7 @@ class MainActivity : Activity() {
     override fun onPause() { safely { flush() }; super.onPause() }
     override fun onStop() {
         visible = false; wasStopped = true
+        captureLocation.close()
         releaseBackground()
         super.onStop()
     }
@@ -421,14 +423,13 @@ class MainActivity : Activity() {
 
     private fun saveCapture() {
         if (captureDraft.isBlank()) { notice("Напишите или продиктуйте мысль."); return }
-        captureLocation.capture { suffix -> safely { storeCapture(suffix) } }
+        val id = storeCapture()
+        captureLocation.request { suffix -> safely { attachCaptureLocation(id, suffix) } }
     }
 
-    private fun storeCapture(suffix: String) {
-        val title = captureDraft.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
-            ?.removePrefix("# ")?.take(80)?.trim().orEmpty().ifBlank { "Новая заметка" }
-        val body = "# $title\n\n$captureDraft"
-        var text = body + suffix
+    private fun storeCapture(): String {
+        val body = CaptureText.compose(captureDraft)
+        var text = body
         var draftID = drafts.getString("id", null) ?: java.util.UUID.randomUUID().toString().also {
             check(drafts.edit().putString("id", it).commit()) { "Не удалось сохранить черновик" }
         }
@@ -447,6 +448,23 @@ class MainActivity : Activity() {
         captureDraft = ""
         Toast.makeText(this, "Заметка сохранена", Toast.LENGTH_SHORT).show()
         page="home";library()
+        return draftID
+    }
+
+    /** Merge a late fix into the current revision; never revive a deleted note. */
+    private fun attachCaptureLocation(id: String, suffix: String) {
+        if (suffix.isBlank() || !visible || syncing) return
+        if (current == id) flush()
+        val field = if (current == id) editor else null
+        val expected = field?.let { PhotoStore.compose(it.text.toString(), editorImages) }
+        vault.appendCaptureLocation(id, suffix, expected) ?: return
+        if (field != null) {
+            val start = field.selectionStart; val end = field.selectionEnd
+            field.text.append(suffix)
+            if (start >= 0 && end >= start) field.setSelection(start.coerceAtMost(field.length()), end.coerceAtMost(field.length()))
+            dirty = false; handler.removeCallbacks(autoSave)
+            resolveAddresses(field.text.toString())
+        } else if (current == null && page == "home") library()
     }
 
     private fun searchContent(content: LinearLayout) {
@@ -874,15 +892,76 @@ class MainActivity : Activity() {
                     "url" -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(value)))
                 }
             } }
+        val attachedImages = AttachmentStore.refs(note.text).filter {
+            it.name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in setOf("png", "webp", "gif", "bmp", "jpeg", "jpg")
+        }.take(12)
+        val locationRows = column().apply {
+            setPadding(dp(20), 0, dp(20), dp(20))
+            tag = "noteLocations"
+        }
+        val readerFlow = column().apply { tag = "noteContent" }
         fun updateReader() {
-            reader.paintFlags = if (NoteState.completed(field.text.toString()))
-                reader.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
-            else reader.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv()
-            richMarkdown.setText(reader, field.text.toString(), addresses)
+            readerFlow.removeAllViews()
+            var first = true
+            val source = CaptureText.display(NoteState.display(field.text.toString()))
+            for (part in InlineMedia.parts(source, editorImages, attachedImages)) when (part) {
+                is InlineMedia.Part.Text -> {
+                    val text = if (first) reader else TextView(this).apply {
+                        setTextColor(design.text); textSize = 16f; typeface = design.regular
+                        setPadding(dp(20), dp(8), dp(20), dp(8)); setLineSpacing(dp(5).toFloat(), 1f)
+                    }
+                    first = false
+                    text.paintFlags = if (NoteState.completed(field.text.toString()))
+                        text.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+                    else text.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv()
+                    richMarkdown.setText(text, part.text, addresses)
+                    readerFlow.addView(text, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                }
+                is InlineMedia.Part.Photo -> readerFlow.addView(inlinePhoto(part.id, note.id),
+                    LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+                is InlineMedia.Part.Attachment -> readerFlow.addView(inlineAttachment(part.ref, note.id),
+                    LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+            }
+            locationRows.removeAllViews()
+            for (coordinate in NotePresentation.locations(field.text.toString()).take(4)) {
+                val address = addresses[coordinate] ?: "Открыть на карте"
+                val entry = row().apply {
+                    tag = "noteLocation"
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(56)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    background = android.graphics.drawable.RippleDrawable(
+                        ColorStateList.valueOf(if (design.dark) 0x33FFFFFF else 0x3348374E),
+                        design.panel(design.tint, 12), null)
+                    isClickable = true; isFocusable = true
+                    contentDescription = "Место записи: $address. Открыть на карте"
+                    setOnClickListener { safely {
+                        flush()
+                        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:$coordinate?q=" + android.net.Uri.encode(coordinate))))
+                    } }
+                }
+                entry.addView(ImageView(this).apply {
+                    setImageResource(R.drawable.icon_location)
+                    imageTintList = ColorStateList.valueOf(design.secondary)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(12) })
+                val detail = column().apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+                detail.addView(label("Место записи", 12f).apply { setTextColor(design.muted) })
+                detail.addView(label(address, 14f).apply { setTextColor(design.text) })
+                entry.addView(detail, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                entry.addView(label("↗", 18f).apply {
+                    setTextColor(design.secondary)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+                locationRows.addView(entry, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+            }
         }
         val readingScroll = ScrollView(this).apply {
             background = design.panel(design.surface, 20, true)
-            addView(reader, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(column().apply {
+                addView(readerFlow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                addView(locationRows, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             visibility = if (sourceMode) View.GONE else View.VISIBLE
         }
         field.visibility = if (sourceMode) View.VISIBLE else View.GONE
@@ -897,10 +976,6 @@ class MainActivity : Activity() {
         }
         resolveAddresses(field.text.toString())
         if (selectTitle) { field.requestFocus(); field.setSelection(field.text.length) }
-        val attachedImages = AttachmentStore.refs(note.text).filter {
-            it.name.substringAfterLast('.', "").lowercase(java.util.Locale.ROOT) in setOf("png", "webp", "gif", "bmp", "jpeg", "jpg")
-        }.take(12)
-        if(editorImages.isNotEmpty() || attachedImages.isNotEmpty())root.addView(photoStrip(note, attachedImages),LinearLayout.LayoutParams(MATCH_PARENT,WRAP_CONTENT))
         val tools = row()
         val toolScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1035,29 +1110,133 @@ class MainActivity : Activity() {
         val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         startActivity(Intent.createChooser(intent, "Открыть вложение"))
     }
-    private fun photoStrip(note:Note, attachments: List<AttachmentStore.Ref> = emptyList()):HorizontalScrollView {
-        val items=row().apply{gravity=android.view.Gravity.CENTER_VERTICAL}
-        for(id in editorImages){
-            val view=thumbnail(id,76).apply{
-                isFocusable=true;isClickable=true;contentDescription="Открыть фотографию"
-                setOnClickListener{safely{showPhoto(id,note.id)}}
-            }
-            items.addView(view,LinearLayout.LayoutParams(dp(76),dp(76)).apply{marginEnd=dp(6)})
+    private fun inlinePhoto(id: String, noteId: String): View = inlineImage(
+        "Фотография. Нажмите для действий, удерживайте для перемещения", { vault.photos.bitmap(id, dp(900).coerceAtMost(1440)) },
+        { showPhoto(id, noteId) }, { movePhoto(id, noteId) })
+
+    private fun inlineAttachment(ref: AttachmentStore.Ref, noteId: String): View = inlineImage(
+        "Открыть изображение " + ref.name, { vault.attachments.thumbnail(ref.id, dp(900).coerceAtMost(1440)) }, {
+            AlertDialog.Builder(this).setTitle(ref.name).setItems(arrayOf("Открыть", "Переместить в тексте")) { _, choice -> safely {
+                if (choice == 0) openAttachment(ref) else moveAttachment(ref, noteId)
+            } }.setNegativeButton("Отмена", null).show()
+        }, { moveAttachment(ref, noteId) })
+
+    private fun inlineImage(description: String, load: () -> android.graphics.Bitmap?, open: () -> Unit, move: () -> Unit): View {
+        val image = ImageView(this).apply {
+            tag = "inlinePhoto"
+            adjustViewBounds = true; maxHeight = dp(440); minimumHeight = dp(120)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = design.panel(design.tint, 12); clipToOutline = true
+            contentDescription = description
+            isClickable = true; isFocusable = true
+            setOnClickListener { safely(open) }
+            setOnLongClickListener { safely(move); true }
         }
-        for (ref in attachments) {
-            val view = ImageView(this).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                background = design.panel(design.tint, 8); clipToOutline = true
-                isFocusable = true; isClickable = true; contentDescription = "Открыть изображение " + ref.name
-                setOnClickListener { safely { openAttachment(ref) } }
+        val placeholder = label("Загружаем изображение…", 13f).apply {
+            setTextColor(design.muted)
+            gravity = android.view.Gravity.CENTER
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        var loading = false
+        var loaded = false
+        fun loadVisible() {
+            if (isDestroyed || !image.isAttachedToWindow) return
+            val visible = image.isShown && image.getGlobalVisibleRect(android.graphics.Rect())
+            if (!visible) {
+                if (loaded && image.drawable != null) {
+                    image.minimumHeight = image.height.coerceAtLeast(dp(120))
+                    image.setImageDrawable(null); placeholder.visibility = View.VISIBLE; loaded = false
+                }
+                return
             }
+            if (loaded || loading) return
+            loading = true
             photoWorker.execute {
-                val bitmap = runCatching { vault.attachments.thumbnail(ref.id, dp(152)) }.getOrNull()
-                runOnUiThread { if (!isDestroyed && view.isAttachedToWindow && bitmap != null) view.setImageBitmap(bitmap) else bitmap?.recycle() }
+                val bitmap = runCatching { load() }.getOrNull()
+                runOnUiThread {
+                    loading = false
+                    if (!isDestroyed && image.isAttachedToWindow) {
+                        loaded = true
+                        if (bitmap != null) { image.setImageBitmap(bitmap); placeholder.visibility = View.GONE }
+                        else placeholder.text = "Изображение недоступно · проверьте синхронизацию"
+                    } else bitmap?.recycle()
+                }
             }
-            items.addView(view, LinearLayout.LayoutParams(dp(76), dp(76)).apply { marginEnd = dp(6) })
         }
-        return HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false;addView(items)}
+        image.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            private var observer: android.view.ViewTreeObserver? = null
+            private val scroll = android.view.ViewTreeObserver.OnScrollChangedListener { loadVisible() }
+            private val layout = android.view.ViewTreeObserver.OnGlobalLayoutListener { loadVisible() }
+            override fun onViewAttachedToWindow(v: View) {
+                observer = v.viewTreeObserver
+                observer?.addOnScrollChangedListener(scroll)
+                observer?.addOnGlobalLayoutListener(layout)
+                v.post { loadVisible() }
+            }
+            override fun onViewDetachedFromWindow(v: View) {
+                observer?.takeIf { it.isAlive }?.removeOnScrollChangedListener(scroll)
+                observer?.takeIf { it.isAlive }?.removeOnGlobalLayoutListener(layout)
+                observer = null
+            }
+        })
+        return FrameLayout(this).apply {
+            setPadding(dp(16), 0, dp(16), 0)
+            addView(image, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(placeholder, FrameLayout.LayoutParams(MATCH_PARENT, dp(120), android.view.Gravity.TOP).apply {
+                marginStart = dp(16); marginEnd = dp(16)
+            })
+            addView(View(this@MainActivity).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                isClickable = false
+                background = android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP,
+                    intArrayOf((design.surface and 0x00FFFFFF) or 0x55000000, Color.TRANSPARENT))
+            }, FrameLayout.LayoutParams(MATCH_PARENT, dp(24), android.view.Gravity.BOTTOM).apply {
+                marginStart = dp(16); marginEnd = dp(16)
+            })
+            addView(ImageButton(this@MainActivity).apply {
+                setImageResource(R.drawable.icon_more)
+                imageTintList = ColorStateList.valueOf(Color.WHITE)
+                scaleType = ImageView.ScaleType.CENTER
+                background = design.panel(0x990F0A12.toInt(), 14)
+                contentDescription = "Действия с изображением"
+                setOnClickListener { safely(open) }
+            }, FrameLayout.LayoutParams(dp(48), dp(48), android.view.Gravity.TOP or android.view.Gravity.END).apply {
+                marginEnd = dp(22); topMargin = dp(6)
+            })
+        }
+    }
+    private fun moveAttachment(ref: AttachmentStore.Ref, noteId: String) {
+        flush()
+        val note = vault.read(noteId)
+        if (ref !in AttachmentStore.refs(note.text)) return
+        val source = PhotoStore.strip(note.text)
+        val positions = InlineMedia.attachmentPositions(source, ref)
+        AlertDialog.Builder(this).setTitle("Переместить изображение")
+            .setItems(positions.map { it.label }.toTypedArray()) { _, index -> safely {
+                flush()
+                val fresh = vault.read(noteId)
+                if (fresh.text != note.text) return@safely notice("Заметка изменилась. Выберите место ещё раз.")
+                val moved = InlineMedia.moveAttachment(PhotoStore.strip(fresh.text), ref, positions[index].line)
+                val updated = fresh.copy(text = PhotoStore.compose(moved, PhotoStore.refs(fresh.text)))
+                vault.save(updated); edit(updated)
+            } }.setNegativeButton("Отмена", null).show()
+    }
+    private fun movePhoto(id: String, noteId: String) {
+        flush()
+        val note = vault.read(noteId)
+        if (id !in PhotoStore.refs(note.text)) return
+        val source = PhotoStore.strip(note.text)
+        val positions = InlineMedia.positions(source, id)
+        AlertDialog.Builder(this).setTitle("Переместить фотографию")
+            .setItems(positions.map { it.label }.toTypedArray()) { _, index -> safely {
+                flush()
+                val fresh = vault.read(noteId)
+                if (fresh.text != note.text) return@safely notice("Заметка изменилась. Выберите место ещё раз.")
+                val moved = InlineMedia.move(PhotoStore.strip(fresh.text), id, positions[index].line)
+                val updated = fresh.copy(text = PhotoStore.compose(moved, PhotoStore.refs(fresh.text)))
+                vault.save(updated); edit(updated)
+            } }.setNegativeButton("Отмена", null).show()
     }
     private fun cameraFile():java.io.File = java.io.File(cacheDir,"camera/capture.jpg")
     private fun choosePhoto(target:String?) {
@@ -1080,8 +1259,7 @@ class MainActivity : Activity() {
     }
     private fun importPhoto(uri:android.net.Uri?,camera:Boolean) {
         val target=photoTarget
-        if (target == null) captureLocation.capture { suffix -> safely { storePhoto(uri, camera, target, suffix) } }
-        else storePhoto(uri, camera, target, "")
+        storePhoto(uri, camera, target, "")
     }
 
     private fun storePhoto(uri: android.net.Uri?, camera: Boolean, target: String?, suffix: String) {
@@ -1096,11 +1274,12 @@ class MainActivity : Activity() {
                 val id=if(camera)cameraFile().inputStream().use{vault.photos.importBytes(PhotoStore.bounded(it,32*1024*1024))}
                     else vault.photos.importUri(requireNotNull(uri))
                 if(target==null){
-                    val heading=draft.lineSequence().firstOrNull{it.isNotBlank()}?.trim()?.removePrefix("# ")?.take(80)?.trim().orEmpty().ifBlank{"Фотозаметка"}
-                    vault.create(PhotoStore.append("# "+heading+"\n\n"+draft+suffix,id))
+                    val body = InlineMedia.append(CaptureText.compose(draft, "Фотозаметка") + suffix, id)
+                    vault.create(PhotoStore.append(body, id))
                 }else{
                     val note=vault.read(target)
-                    vault.save(note.copy(text=PhotoStore.append(note.text,id)))
+                    val body = InlineMedia.append(PhotoStore.strip(note.text), id)
+                    vault.save(note.copy(text=PhotoStore.compose(body, PhotoStore.refs(note.text) + id)))
                 }
             }
             if(camera&&result.isSuccess)cameraFile().delete()
@@ -1113,6 +1292,7 @@ class MainActivity : Activity() {
                         page="home"
                     }
                     safely{edit(note)}
+                    if (target == null) captureLocation.request { location -> safely { attachCaptureLocation(note.id, location) } }
                     Toast.makeText(this,"Фотография сохранена",Toast.LENGTH_SHORT).show()
                 }.onFailure{error->
                     if(camera&&cameraFile().exists()){
@@ -1136,13 +1316,14 @@ class MainActivity : Activity() {
         val dialog=AlertDialog.Builder(this).setTitle("Фотография")
             .setView(ScrollView(this).apply{addView(content)})
             .setNegativeButton("Закрыть",null).create()
+        content.addView(button("Переместить в тексте"){dialog.dismiss();movePhoto(id,noteId)})
         content.addView(button("Распознать текст"){dialog.dismiss();recognizePhoto(id,noteId)})
         content.addView(button("Убрать из заметки"){
             dialog.dismiss()
             AlertDialog.Builder(this).setMessage("Убрать изображение из этой заметки? История останется.")
                 .setNegativeButton("Отмена",null).setPositiveButton("Убрать"){_,_->safely{
                     flush();val n=vault.read(noteId)
-                    val updated=n.copy(text=PhotoStore.compose(PhotoStore.strip(n.text),PhotoStore.refs(n.text).filter{it!=id}))
+                    val updated=n.copy(text=PhotoStore.compose(InlineMedia.withoutMarker(PhotoStore.strip(n.text), id),PhotoStore.refs(n.text).filter{it!=id}))
                     vault.save(updated);edit(updated)
                 }}.show()
         })
@@ -1607,7 +1788,9 @@ class MainActivity : Activity() {
         for (name in note.links.distinct()) {
             val matches = all.filter { it.title.equals(name, true) }
             if (matches.isEmpty()) entries.add("Создать · $name" to {
-                captureLocation.capture { suffix -> safely { edit(vault.create("# $name\n\n" + suffix.trimStart())) } }
+                val created = vault.create("# $name\n\n")
+                edit(created)
+                captureLocation.request { suffix -> safely { attachCaptureLocation(created.id, suffix) } }
             })
             for (target in matches) entries.add("→ " + target.title to { edit(target) })
         }

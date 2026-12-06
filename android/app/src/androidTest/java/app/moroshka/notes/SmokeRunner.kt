@@ -378,7 +378,7 @@ class SmokeRunner : Instrumentation() {
         runOnMainSync{
             val editor=requireNotNull(findEditor(activity.window.decorView))
             check(editor.text.toString()==original)
-            check(find(activity.window.decorView){it.contentDescription=="Открыть фотографию"}!=null)
+            check(find(activity.window.decorView){it.tag=="inlinePhoto"}!=null)
             editor.setText(original+"\n\nПравка")
             activity.onBackPressed()
             activity.finish()
@@ -422,8 +422,49 @@ class SmokeRunner : Instrumentation() {
     }
 
     private fun noteReadingFixture(): String {
-        val source = "# Просмотр " + java.util.UUID.randomUUID() + "\n\nТекст **жирный** [[Связь]] #тема\n\nМесто записи: 0.000000, 0.000000"
+        val inlineBitmap = android.graphics.Bitmap.createBitmap(160, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        inlineBitmap.eraseColor(Color.rgb(110, 75, 120))
+        val bytes = java.io.ByteArrayOutputStream().also { inlineBitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        inlineBitmap.recycle()
+        val photoId = PhotoStore(targetContext).importBytes(bytes)
+        val body = "# Просмотр " + java.util.UUID.randomUUID() + "\n\nТекст **жирный** [[Связь]] #тема\n\nМесто записи: 0.000000, 0.000000"
+        val source = PhotoStore.append(InlineMedia.append(body, photoId), photoId)
+        val between = "# Заголовок\n\nДо фото\n\n" + InlineMedia.marker(photoId) + "\n\nПосле фото"
+        val betweenParts = InlineMedia.parts(between, listOf(photoId))
+        check(betweenParts.size == 3 && (betweenParts[0] as InlineMedia.Part.Text).text.contains("До фото") &&
+            betweenParts[1] is InlineMedia.Part.Photo && (betweenParts[2] as InlineMedia.Part.Text).text.contains("После фото"))
+        val ref = AttachmentStore.Ref("b".repeat(64), "рисунок.png")
+        val attachmentSource = "# Заметка\n\nДо\n\n" + AttachmentStore.declaration(ref.id, ref.name) + "\n\nПосле"
+        check(InlineMedia.parts(attachmentSource, emptyList(), listOf(ref)).any { it is InlineMedia.Part.Attachment })
+        val movedAttachment = InlineMedia.moveAttachment(attachmentSource, ref, InlineMedia.attachmentPositions(attachmentSource, ref).first().line)
+        check(AttachmentStore.refs(movedAttachment) == listOf(ref))
+        val pieces = InlineMedia.parts(PhotoStore.strip(source), listOf(photoId))
+        check(pieces.count { it is InlineMedia.Part.Photo && it.id == photoId } == 1)
+        val photoIndex = pieces.indexOfFirst { it is InlineMedia.Part.Photo }
+        check(photoIndex > 0 && (pieces.first() as InlineMedia.Part.Text).text.contains("Текст"))
+        val legacy = InlineMedia.parts("# Старое фото\n\nОписание", listOf(photoId))
+        check(legacy.indexOfFirst { it is InlineMedia.Part.Photo } in 1 until legacy.lastIndex)
+        val moved = InlineMedia.move(PhotoStore.strip(source), photoId, InlineMedia.positions(PhotoStore.strip(source), photoId).first().line)
+        check(PhotoStore.refs(PhotoStore.compose(moved, listOf(photoId))) == listOf(photoId))
+        check(InlineMedia.parts(moved, listOf(photoId)).count { it is InlineMedia.Part.Photo } == 1)
+        val fenced = "# Код\n\n```\nпример"
+        check(InlineMedia.parts(InlineMedia.append(fenced, photoId), listOf(photoId)).any { it is InlineMedia.Part.Photo })
         val marked = NoteState.setCompleted(source, true)
+        check(CaptureText.compose("Что нужно для переезда?\nКоробки\nСумки") == "# Что нужно для переезда?\n\nКоробки\nСумки")
+        check(CaptureText.compose("# Заголовок\nТекст") == "# Заголовок\n\nТекст")
+        check("- [ ] Задача" in CaptureText.compose("- [ ] Задача"))
+        check(CaptureText.display("# - [ ] Задача\n\n- [ ] Задача") == "# - [ ] Задача\n\n- [ ] Задача")
+        check(MarkdownMetadata.tags(CaptureText.compose("Мысль #тема")) == listOf("тема"))
+        check("#тема" in CaptureText.display("# Мысль #тема\n\nМысль #тема"))
+        val longLine = "А".repeat(100)
+        check(longLine in CaptureText.compose(longLine))
+        val oldCapture = "# Заголовок\n\nЗаголовок\nТекст"
+        check(CaptureText.display(oldCapture) == "# Заголовок\n\nТекст")
+        val withPosition = "# Заголовок\n" + InlineMedia.marker(photoId) + "\n\nЗаголовок\nТекст"
+        check(CaptureText.display(withPosition) == "# Заголовок\n" + InlineMedia.marker(photoId) + "\n\nТекст")
+        check(CaptureText.display("# Заголовок\n\nДругая строка") == "# Заголовок\n\nДругая строка")
+        check("Место записи" !in RichMarkdown.prepare(source, emptyMap(), hideLocations = true))
+        check("Место записи: 0.000000, 0.000000" in RichMarkdown.prepare("```\nМесто записи: 0.000000, 0.000000\n```", emptyMap(), hideLocations = true))
         check(MarkdownMetadata.links("[[Цель|подпись]] [[Другая#Раздел|ещё]]") == listOf("Цель", "Другая"))
         check(MarkdownMetadata.removeLink("[[Цель|подпись]]", "Цель") == "подпись")
         check(CalendarBridge.explicitTimes("Встреча 2026-03-08 12:00").size == 1)
@@ -567,6 +608,17 @@ class SmokeRunner : Instrumentation() {
             .setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, source)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         waitForIdleSync()
+        val locationVault = Vault(targetContext)
+        val late = locationVault.create("# Фоновая геопозиция\n\nРедакция пользователя")
+        val appendLocation = activity.javaClass.getDeclaredMethod("attachCaptureLocation", String::class.java, String::class.java)
+        appendLocation.isAccessible = true
+        runOnMainSync { appendLocation.invoke(activity, late.id, "\n\nМесто записи: 1.000000, 2.000000") }
+        check(locationVault.read(late.id).text == late.text + "\n\nМесто записи: 1.000000, 2.000000")
+        runOnMainSync { appendLocation.invoke(activity, late.id, "\n\nМесто записи: 3.000000, 4.000000") }
+        check(NotePresentation.locations(locationVault.read(late.id).text).size == 1)
+        locationVault.remove(listOf(late.id))
+        runOnMainSync { appendLocation.invoke(activity, late.id, "\n\nМесто записи: 1.000000, 2.000000") }
+        check(locationVault.all().none { it.id == late.id })
         runCatching {
             Thread.sleep(400)
             val screenshot = uiAutomation.takeScreenshot()
@@ -578,6 +630,12 @@ class SmokeRunner : Instrumentation() {
             val reader = requireNotNull(find(root) { it.tag == "noteReader" }) as android.widget.TextView
             check(reader.isShown && !requireNotNull(findEditor(root)).isShown)
             check(!reader.text.toString().startsWith("# ") && "жирный" in reader.text)
+            check("Открыть место на карте" !in reader.text.toString())
+            val inline = requireNotNull(find(root) { it.tag == "inlinePhoto" })
+            check(inline.isClickable && inline.isFocusable)
+            val locationRow = requireNotNull(find(root) { it.tag == "noteLocation" })
+            check(locationRow.isClickable && locationRow.isFocusable && locationRow.minimumHeight >= (48 * targetContext.resources.displayMetrics.density).toInt())
+            check(locationRow.contentDescription.toString().contains("Открыть на карте"))
             val rich = RichMarkdown(activity, Design(activity)) { _, _ -> }
             val preview = android.widget.TextView(activity)
             rich.setText(preview, keepNote.text, emptyMap())
@@ -585,7 +643,7 @@ class SmokeRunner : Instrumentation() {
             rich.setText(preview, "# Заголовок\n\n*курсив* и **жирный**\n\n| A | B |\n|---|---|\n| 1 | 2 |", emptyMap())
             check(!preview.text.toString().contains("**жирный**") && !preview.text.toString().startsWith("# "))
             val text = reader.text as android.text.Spanned
-            check(text.getSpans(0, text.length, android.text.style.ClickableSpan::class.java).size >= 3)
+            check(text.getSpans(0, text.length, android.text.style.ClickableSpan::class.java).size >= 2)
             check((find(root) { it is Button && it.text.toString() == "Готово" } as Button).performClick())
             check(find(activity.window.decorView) { it is Button && it.text.toString() == "Вернуть в работу" } != null)
             check(requireNotNull(find(activity.window.decorView) { it.contentDescription == "Редактировать Markdown" }).performClick())

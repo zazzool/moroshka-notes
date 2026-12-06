@@ -12,7 +12,7 @@ const stop=new Set('это как что для или при так уже ещ
 function clean(text){
   return scan(stripImages(text)).prose.map(({line})=>line.trim())
     .filter(line=>line&&!/^#{1,6}(?:\s|$)/.test(line)&&!/^(?:#[\p{L}\p{N}_-]+\s*)+$/u.test(line)
-      &&!/^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->$/.test(line)
+      &&!/^<!-- moroshka-(?:(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+|photo: [0-9a-f]{64}) -->$/.test(line)
       &&line!=='<!-- moroshka:completed -->'&&!/^\[Вложение: [^\]\r\n]+\]\(moroshka-asset:[0-9a-f]{64}\)$/.test(line))
     .join('\n').slice(0,32000)
 }
@@ -47,7 +47,7 @@ export function localMetadata(text){
 }
 export function localSummary(text){
   const source=stripImages(text), scanned=scan(source)
-  const hidden=new Set(scanned.prose.filter(({line})=>/^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->\r?$/.test(line)||line==='<!-- moroshka:completed -->'||/^\[Вложение: [^\]\r\n]+\]\(moroshka-asset:[0-9a-f]{64}\)[ \t]*\r?$/.test(line)).map(({index})=>index))
+  const hidden=new Set(scanned.prose.filter(({line})=>/^<!-- moroshka-(?:(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+|photo: [0-9a-f]{64}) -->\r?$/.test(line)||line==='<!-- moroshka:completed -->'||/^\[Вложение: [^\]\r\n]+\]\(moroshka-asset:[0-9a-f]{64}\)[ \t]*\r?$/.test(line)).map(({index})=>index))
   const fallback=scanned.lines.filter((_,index)=>!hidden.has(index)).join('\n').slice(0,32000)
   const body=clean(text)||fallback
   if(!body.trim())return 'В заметке нет текста.'
