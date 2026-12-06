@@ -820,7 +820,7 @@ class SmokeRunner : Instrumentation() {
             }
             if (!removed) vault.remove(listOf(note.id))
             check(vault.all().none { it.id == note.id })
-            check(java.io.File(targetContext.filesDir, "trash/${note.id}.md").readText() == edited)
+            check(NoteInfo.strip(java.io.File(targetContext.filesDir, "trash/${note.id}.md").readText()) == edited)
             runOnMainSync { activity.finish() }
             note.id
         }
