@@ -78,7 +78,7 @@ export function calendarDescription(text){
   const visible=new Set(prose.map(({index})=>index))
   return lines.map((line,index)=>{
     if(!visible.has(index))return line
-    if(/^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->\r?$/.test(line))return null
+    if(/^<!-- moroshka-(?:(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+|photo: [0-9a-f]{64}) -->\r?$/.test(line))return null
     return refs.get(line.trim())||line
   }).filter(line=>line!==null).join('\n').trim()
 }

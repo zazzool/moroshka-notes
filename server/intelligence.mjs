@@ -12,7 +12,7 @@ const maxReplyBytes=4*1024*1024
 const routing={data_collection:'deny',zdr:true}
 // Import metadata can contain a complete original export in base64. It is not
 // visible note text and must not consume the AI context or leave the server.
-const importMetadata=/^<!-- moroshka-(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+ -->\r?$/
+const importMetadata=/^<!-- moroshka-(?:(?:import-path|keep-json|evernote-json)-base64: [A-Za-z0-9+/=]+|photo: [0-9a-f]{64}) -->\r?$/
 function visibleSource(text){
   const {lines,prose}=scan(text)
   const hidden=new Set(prose.filter(({line})=>importMetadata.test(line)).map(({index})=>index))

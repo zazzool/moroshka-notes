@@ -41,11 +41,12 @@ test('only unambiguous valid explicit dates are used without inventing fields',(
 })
 test('calendar export preserves content and omits generated private metadata',()=>{
   const metadata='<!-- moroshka-keep-json-base64: c2VjcmV0 -->'
-  const id='a'.repeat(64), source=metadata+'\n\n# Тема\n\n[Вложение: файл.pdf](moroshka-asset:'+id+')\n\n```\n'+metadata+'\n```'
+  const id='a'.repeat(64), photo='<!-- moroshka-photo: '+id+' -->', source=metadata+'\n'+photo+'\n\n# Тема\n\n[Вложение: файл.pdf](moroshka-asset:'+id+')\n\n```\n'+metadata+'\n```'
   const description=calendarDescription(source)
   assert.ok(description.startsWith('# Тема'))
   assert.ok(description.includes('Вложение: файл.pdf'))
   assert.ok(!description.includes(id))
+  assert.ok(!description.includes('moroshka-photo'))
   assert.equal(description.split(metadata).length,2)
   const ics=makeIcs({title:'Встреча, проект; тест\\',description:'Строка 1\nBEGIN:VEVENT',start:Date.parse('2026-03-08T12:00Z'),uid:'12345678',now:Date.parse('2026-01-01T00:00Z')})
   assert.match(ics,/DTSTART:20260308T120000Z\r\nDTEND:20260308T130000Z/)

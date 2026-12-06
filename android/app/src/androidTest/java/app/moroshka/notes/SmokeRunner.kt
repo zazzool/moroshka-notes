@@ -422,7 +422,33 @@ class SmokeRunner : Instrumentation() {
     }
 
     private fun noteReadingFixture(): String {
-        val source = "# Просмотр " + java.util.UUID.randomUUID() + "\n\nТекст **жирный** [[Связь]] #тема\n\nМесто записи: 0.000000, 0.000000"
+        val inlineBitmap = android.graphics.Bitmap.createBitmap(160, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        inlineBitmap.eraseColor(Color.rgb(110, 75, 120))
+        val bytes = java.io.ByteArrayOutputStream().also { inlineBitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it) }.toByteArray()
+        inlineBitmap.recycle()
+        val photoId = PhotoStore(targetContext).importBytes(bytes)
+        val body = "# Просмотр " + java.util.UUID.randomUUID() + "\n\nТекст **жирный** [[Связь]] #тема\n\nМесто записи: 0.000000, 0.000000"
+        val source = PhotoStore.append(InlineMedia.append(body, photoId), photoId)
+        val between = "# Заголовок\n\nДо фото\n\n" + InlineMedia.marker(photoId) + "\n\nПосле фото"
+        val betweenParts = InlineMedia.parts(between, listOf(photoId))
+        check(betweenParts.size == 3 && (betweenParts[0] as InlineMedia.Part.Text).text.contains("До фото") &&
+            betweenParts[1] is InlineMedia.Part.Photo && (betweenParts[2] as InlineMedia.Part.Text).text.contains("После фото"))
+        val ref = AttachmentStore.Ref("b".repeat(64), "рисунок.png")
+        val attachmentSource = "# Заметка\n\nДо\n\n" + AttachmentStore.declaration(ref.id, ref.name) + "\n\nПосле"
+        check(InlineMedia.parts(attachmentSource, emptyList(), listOf(ref)).any { it is InlineMedia.Part.Attachment })
+        val movedAttachment = InlineMedia.moveAttachment(attachmentSource, ref, InlineMedia.attachmentPositions(attachmentSource, ref).first().line)
+        check(AttachmentStore.refs(movedAttachment) == listOf(ref))
+        val pieces = InlineMedia.parts(PhotoStore.strip(source), listOf(photoId))
+        check(pieces.count { it is InlineMedia.Part.Photo && it.id == photoId } == 1)
+        val photoIndex = pieces.indexOfFirst { it is InlineMedia.Part.Photo }
+        check(photoIndex > 0 && (pieces.first() as InlineMedia.Part.Text).text.contains("Текст"))
+        val legacy = InlineMedia.parts("# Старое фото\n\nОписание", listOf(photoId))
+        check(legacy.indexOfFirst { it is InlineMedia.Part.Photo } in 1 until legacy.lastIndex)
+        val moved = InlineMedia.move(PhotoStore.strip(source), photoId, InlineMedia.positions(PhotoStore.strip(source), photoId).first().line)
+        check(PhotoStore.refs(PhotoStore.compose(moved, listOf(photoId))) == listOf(photoId))
+        check(InlineMedia.parts(moved, listOf(photoId)).count { it is InlineMedia.Part.Photo } == 1)
+        val fenced = "# Код\n\n```\nпример"
+        check(InlineMedia.parts(InlineMedia.append(fenced, photoId), listOf(photoId)).any { it is InlineMedia.Part.Photo })
         val marked = NoteState.setCompleted(source, true)
         check(CaptureText.compose("Что нужно для переезда?\nКоробки\nСумки") == "# Что нужно для переезда?\n\nКоробки\nСумки")
         check(CaptureText.compose("# Заголовок\nТекст") == "# Заголовок\n\nТекст")
@@ -603,6 +629,8 @@ class SmokeRunner : Instrumentation() {
             check(reader.isShown && !requireNotNull(findEditor(root)).isShown)
             check(!reader.text.toString().startsWith("# ") && "жирный" in reader.text)
             check("Открыть место на карте" !in reader.text.toString())
+            val inline = requireNotNull(find(root) { it.tag == "inlinePhoto" })
+            check(inline.isClickable && inline.isFocusable)
             val locationRow = requireNotNull(find(root) { it.tag == "noteLocation" })
             check(locationRow.isClickable && locationRow.isFocusable && locationRow.minimumHeight >= (48 * targetContext.resources.displayMetrics.density).toInt())
             check(locationRow.contentDescription.toString().contains("Открыть на карте"))

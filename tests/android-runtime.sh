@@ -29,6 +29,9 @@ cleanup(){
   fi
   if ((result != 0)); then
     echo "Android runtime failed (exit $result)"
+    if [[ -f "$logs/logcat.txt" ]]; then
+      grep -A 35 -E 'FATAL EXCEPTION|AndroidRuntime|Process: app\.moroshka' "$logs/logcat.txt" | tail -n 120 || true
+    fi
     for log in avd.log emulator.log; do
       [[ ! -f "$logs/$log" ]] || tail -n 60 "$logs/$log"
     done
