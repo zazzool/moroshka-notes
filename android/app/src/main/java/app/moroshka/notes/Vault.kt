@@ -64,6 +64,15 @@ class Vault(context: Context) {
         note
     }
 
+    /** Append a capture fix atomically; do not resurrect deleted or overwrite edited notes. */
+    internal fun appendCaptureLocation(id: String, suffix: String, expected: String? = null): Note? = synchronized(writeLock) {
+        if (!suffix.startsWith("\n\n") || !CaptureLocation.coordinateLine.matches(suffix.removePrefix("\n\n"))) return@synchronized null
+        val note = runCatching { read(id) }.getOrNull() ?: return@synchronized null
+        if (expected != null && note.text != expected) return@synchronized null
+        if (NotePresentation.locations(note.text).isNotEmpty()) return@synchronized null
+        save(note.copy(text = note.text + suffix))
+    }
+
     fun versions(id: String): List<SavedVersion> = synchronized(writeLock) {
         history.list(id).map { SavedVersion(it.revision, it.archivedAt) }
     }

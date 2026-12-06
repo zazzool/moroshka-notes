@@ -102,6 +102,7 @@ class MainActivity : Activity() {
         super.onStart()
         SyncAccess.enter(syncOwner)
         visible = true
+        captureLocation.warmUp()
         if (wasStopped && !syncing && !dirty) safely {
             val id = current
             if (id == null) library()
@@ -116,6 +117,7 @@ class MainActivity : Activity() {
     override fun onPause() { safely { flush() }; super.onPause() }
     override fun onStop() {
         visible = false; wasStopped = true
+        captureLocation.close()
         releaseBackground()
         super.onStop()
     }
@@ -421,14 +423,13 @@ class MainActivity : Activity() {
 
     private fun saveCapture() {
         if (captureDraft.isBlank()) { notice("Напишите или продиктуйте мысль."); return }
-        captureLocation.capture { suffix -> safely { storeCapture(suffix) } }
+        val id = storeCapture()
+        captureLocation.request { suffix -> safely { attachCaptureLocation(id, suffix) } }
     }
 
-    private fun storeCapture(suffix: String) {
-        val title = captureDraft.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
-            ?.removePrefix("# ")?.take(80)?.trim().orEmpty().ifBlank { "Новая заметка" }
-        val body = "# $title\n\n$captureDraft"
-        var text = body + suffix
+    private fun storeCapture(): String {
+        val body = CaptureText.compose(captureDraft)
+        var text = body
         var draftID = drafts.getString("id", null) ?: java.util.UUID.randomUUID().toString().also {
             check(drafts.edit().putString("id", it).commit()) { "Не удалось сохранить черновик" }
         }
@@ -447,6 +448,23 @@ class MainActivity : Activity() {
         captureDraft = ""
         Toast.makeText(this, "Заметка сохранена", Toast.LENGTH_SHORT).show()
         page="home";library()
+        return draftID
+    }
+
+    /** Merge a late fix into the current revision; never revive a deleted note. */
+    private fun attachCaptureLocation(id: String, suffix: String) {
+        if (suffix.isBlank() || !visible || syncing) return
+        if (current == id) flush()
+        val field = if (current == id) editor else null
+        val expected = field?.let { PhotoStore.compose(it.text.toString(), editorImages) }
+        vault.appendCaptureLocation(id, suffix, expected) ?: return
+        if (field != null) {
+            val start = field.selectionStart; val end = field.selectionEnd
+            field.text.append(suffix)
+            if (start >= 0 && end >= start) field.setSelection(start.coerceAtMost(field.length()), end.coerceAtMost(field.length()))
+            dirty = false; handler.removeCallbacks(autoSave)
+            resolveAddresses(field.text.toString())
+        } else if (current == null && page == "home") library()
     }
 
     private fun searchContent(content: LinearLayout) {
@@ -874,15 +892,55 @@ class MainActivity : Activity() {
                     "url" -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(value)))
                 }
             } }
+        val locationRows = column().apply {
+            setPadding(dp(20), 0, dp(20), dp(20))
+            tag = "noteLocations"
+        }
         fun updateReader() {
             reader.paintFlags = if (NoteState.completed(field.text.toString()))
                 reader.paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
             else reader.paintFlags and android.graphics.Paint.STRIKE_THRU_TEXT_FLAG.inv()
             richMarkdown.setText(reader, field.text.toString(), addresses)
+            locationRows.removeAllViews()
+            for (coordinate in NotePresentation.locations(field.text.toString()).take(4)) {
+                val address = addresses[coordinate] ?: "Открыть на карте"
+                val entry = row().apply {
+                    tag = "noteLocation"
+                    gravity = android.view.Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(56)
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                    background = android.graphics.drawable.RippleDrawable(
+                        ColorStateList.valueOf(if (design.dark) 0x33FFFFFF else 0x3348374E),
+                        design.panel(design.tint, 12), null)
+                    isClickable = true; isFocusable = true
+                    contentDescription = "Место записи: $address. Открыть на карте"
+                    setOnClickListener { safely {
+                        flush()
+                        startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:$coordinate?q=" + android.net.Uri.encode(coordinate))))
+                    } }
+                }
+                entry.addView(ImageView(this).apply {
+                    setImageResource(R.drawable.icon_location)
+                    imageTintList = ColorStateList.valueOf(design.secondary)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(dp(20), dp(20)).apply { marginEnd = dp(12) })
+                val detail = column().apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+                detail.addView(label("Место записи", 12f).apply { setTextColor(design.muted) })
+                detail.addView(label(address, 14f).apply { setTextColor(design.text) })
+                entry.addView(detail, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                entry.addView(label("↗", 18f).apply {
+                    setTextColor(design.secondary)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+                locationRows.addView(entry, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+            }
         }
         val readingScroll = ScrollView(this).apply {
             background = design.panel(design.surface, 20, true)
-            addView(reader, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(column().apply {
+                addView(reader, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                addView(locationRows, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             visibility = if (sourceMode) View.GONE else View.VISIBLE
         }
         field.visibility = if (sourceMode) View.VISIBLE else View.GONE
@@ -1080,8 +1138,7 @@ class MainActivity : Activity() {
     }
     private fun importPhoto(uri:android.net.Uri?,camera:Boolean) {
         val target=photoTarget
-        if (target == null) captureLocation.capture { suffix -> safely { storePhoto(uri, camera, target, suffix) } }
-        else storePhoto(uri, camera, target, "")
+        storePhoto(uri, camera, target, "")
     }
 
     private fun storePhoto(uri: android.net.Uri?, camera: Boolean, target: String?, suffix: String) {
@@ -1096,8 +1153,7 @@ class MainActivity : Activity() {
                 val id=if(camera)cameraFile().inputStream().use{vault.photos.importBytes(PhotoStore.bounded(it,32*1024*1024))}
                     else vault.photos.importUri(requireNotNull(uri))
                 if(target==null){
-                    val heading=draft.lineSequence().firstOrNull{it.isNotBlank()}?.trim()?.removePrefix("# ")?.take(80)?.trim().orEmpty().ifBlank{"Фотозаметка"}
-                    vault.create(PhotoStore.append("# "+heading+"\n\n"+draft+suffix,id))
+                    vault.create(PhotoStore.append(CaptureText.compose(draft, "Фотозаметка")+suffix,id))
                 }else{
                     val note=vault.read(target)
                     vault.save(note.copy(text=PhotoStore.append(note.text,id)))
@@ -1113,6 +1169,7 @@ class MainActivity : Activity() {
                         page="home"
                     }
                     safely{edit(note)}
+                    if (target == null) captureLocation.request { location -> safely { attachCaptureLocation(note.id, location) } }
                     Toast.makeText(this,"Фотография сохранена",Toast.LENGTH_SHORT).show()
                 }.onFailure{error->
                     if(camera&&cameraFile().exists()){
@@ -1607,7 +1664,9 @@ class MainActivity : Activity() {
         for (name in note.links.distinct()) {
             val matches = all.filter { it.title.equals(name, true) }
             if (matches.isEmpty()) entries.add("Создать · $name" to {
-                captureLocation.capture { suffix -> safely { edit(vault.create("# $name\n\n" + suffix.trimStart())) } }
+                val created = vault.create("# $name\n\n")
+                edit(created)
+                captureLocation.request { suffix -> safely { attachCaptureLocation(created.id, suffix) } }
             })
             for (target in matches) entries.add("→ " + target.title to { edit(target) })
         }

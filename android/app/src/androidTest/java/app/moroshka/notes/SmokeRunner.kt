@@ -424,6 +424,19 @@ class SmokeRunner : Instrumentation() {
     private fun noteReadingFixture(): String {
         val source = "# Просмотр " + java.util.UUID.randomUUID() + "\n\nТекст **жирный** [[Связь]] #тема\n\nМесто записи: 0.000000, 0.000000"
         val marked = NoteState.setCompleted(source, true)
+        check(CaptureText.compose("Что нужно для переезда?\nКоробки\nСумки") == "# Что нужно для переезда?\n\nКоробки\nСумки")
+        check(CaptureText.compose("# Заголовок\nТекст") == "# Заголовок\n\nТекст")
+        check("- [ ] Задача" in CaptureText.compose("- [ ] Задача"))
+        check(CaptureText.display("# - [ ] Задача\n\n- [ ] Задача") == "# - [ ] Задача\n\n- [ ] Задача")
+        check(MarkdownMetadata.tags(CaptureText.compose("Мысль #тема")) == listOf("тема"))
+        check("#тема" in CaptureText.display("# Мысль #тема\n\nМысль #тема"))
+        val longLine = "А".repeat(100)
+        check(longLine in CaptureText.compose(longLine))
+        val oldCapture = "# Заголовок\n\nЗаголовок\nТекст"
+        check(CaptureText.display(oldCapture) == "# Заголовок\n\nТекст")
+        check(CaptureText.display("# Заголовок\n\nДругая строка") == "# Заголовок\n\nДругая строка")
+        check("Место записи" !in RichMarkdown.prepare(source, emptyMap(), hideLocations = true))
+        check("Место записи: 0.000000, 0.000000" in RichMarkdown.prepare("```\nМесто записи: 0.000000, 0.000000\n```", emptyMap(), hideLocations = true))
         check(MarkdownMetadata.links("[[Цель|подпись]] [[Другая#Раздел|ещё]]") == listOf("Цель", "Другая"))
         check(MarkdownMetadata.removeLink("[[Цель|подпись]]", "Цель") == "подпись")
         check(CalendarBridge.explicitTimes("Встреча 2026-03-08 12:00").size == 1)
@@ -567,6 +580,17 @@ class SmokeRunner : Instrumentation() {
             .setAction(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, source)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         waitForIdleSync()
+        val locationVault = Vault(targetContext)
+        val late = locationVault.create("# Фоновая геопозиция\n\nРедакция пользователя")
+        val appendLocation = activity.javaClass.getDeclaredMethod("attachCaptureLocation", String::class.java, String::class.java)
+        appendLocation.isAccessible = true
+        runOnMainSync { appendLocation.invoke(activity, late.id, "\n\nМесто записи: 1.000000, 2.000000") }
+        check(locationVault.read(late.id).text == late.text + "\n\nМесто записи: 1.000000, 2.000000")
+        runOnMainSync { appendLocation.invoke(activity, late.id, "\n\nМесто записи: 3.000000, 4.000000") }
+        check(NotePresentation.locations(locationVault.read(late.id).text).size == 1)
+        locationVault.remove(listOf(late.id))
+        runOnMainSync { appendLocation.invoke(activity, late.id, "\n\nМесто записи: 1.000000, 2.000000") }
+        check(locationVault.all().none { it.id == late.id })
         runCatching {
             Thread.sleep(400)
             val screenshot = uiAutomation.takeScreenshot()
@@ -578,6 +602,10 @@ class SmokeRunner : Instrumentation() {
             val reader = requireNotNull(find(root) { it.tag == "noteReader" }) as android.widget.TextView
             check(reader.isShown && !requireNotNull(findEditor(root)).isShown)
             check(!reader.text.toString().startsWith("# ") && "жирный" in reader.text)
+            check("Открыть место на карте" !in reader.text.toString())
+            val locationRow = requireNotNull(find(root) { it.tag == "noteLocation" })
+            check(locationRow.isClickable && locationRow.isFocusable && locationRow.minimumHeight >= (48 * targetContext.resources.displayMetrics.density).toInt())
+            check(locationRow.contentDescription.toString().contains("Открыть на карте"))
             val rich = RichMarkdown(activity, Design(activity)) { _, _ -> }
             val preview = android.widget.TextView(activity)
             rich.setText(preview, keepNote.text, emptyMap())
